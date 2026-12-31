@@ -34,6 +34,13 @@ device_option_label = devices_json.device_option_label
 gateway_candidates = devices_json.gateway_candidates
 resolve_host_ip = devices_json.resolve_host_ip
 remember_host_ip = devices_json.remember_host_ip
+parse_snapshot_json = devices_json.parse_snapshot_json
+serialize_snapshot = devices_json.serialize_snapshot
+deserialize_snapshot = devices_json.deserialize_snapshot
+snapshot_by_id = devices_json.snapshot_by_id
+gateway_option_label = devices_json.gateway_option_label
+resolve_device_host = devices_json.resolve_device_host
+apply_library_update = devices_json.apply_library_update
 
 GATEWAY = {
     "name": "1F Gateway",
@@ -239,21 +246,20 @@ def test_available_devices_hides_configured():
 
 def test_device_option_labels():
     devices = _library()
-    inferred = infer_gateways(devices)
     by_id = {device["id"]: device for device in devices}
-    labels = {
-        device["id"]: device_option_label(device, inferred, by_id)
-        for device in devices
-    }
+    snapshot = snapshot_by_id(_snapshot())
 
-    assert labels[SUB_SWITCH["id"]] == (
-        "Living room scene switch (sub-device via 1F Gateway)"
+    # Device found by the LAN scan shows its IP.
+    assert device_option_label(by_id[WIFI_PLUG["id"]], snapshot[WIFI_PLUG["id"]]) == (
+        "WiFi plug (192.0.2.20)"
     )
-    assert labels[ORPHAN_SUB["id"]] == (
-        "Bedroom scene switch (sub-device, gateway unknown)"
+    # Sub-device only in devices.json is marked as needing a gateway.
+    assert device_option_label(by_id[SUB_SWITCH["id"]], None) == (
+        "Living room scene switch (no IP — select gateway)"
     )
-    assert labels[WIFI_PLUG["id"]] == "WiFi plug (Wi-Fi)"
-    assert labels[GATEWAY["id"]] == "1F Gateway (Wi-Fi)"
+    assert gateway_option_label(snapshot[GATEWAY["id"]]) == (
+        "1F Gateway (192.0.2.10)"
+    )
 
 
 def test_gateway_candidates_are_non_sub_devices():
@@ -296,3 +302,219 @@ def test_remember_host_ip_updates_copy():
     assert remember_host_ip(None, WIFI_PLUG["id"], "192.0.2.20") == {
         WIFI_PLUG["id"]: "192.0.2.20"
     }
+
+
+# Anonymized TinyTuya snapshot.json scan sample (all values fake).
+SNAPSHOT_SAMPLE = {
+    "timestamp": 1798677633.65,
+    "devices": [
+        {
+            "id": GATEWAY["id"],
+            "ip": "192.0.2.10",
+            "active": 2,
+            "encrypt": True,
+            "productKey": "prod-gateway",
+            "name": "1F Gateway",
+            "key": "gatewaykey000001",
+            "mac": "00:11:22:33:44:01",
+            "dev_type": "default",
+            "err": "",
+            "type": "default",
+            "dps": {"dps": {"4": False, "32": "normal"}},
+            "origin": "broadcast",
+            "ver": "3.4",
+        },
+        {
+            "id": WIFI_PLUG["id"],
+            "ip": "192.0.2.20",
+            "productKey": "prod-plug",
+            "name": "WiFi plug",
+            "key": "plugkey000000001",
+            "mac": "00:11:22:33:44:02",
+            "ver": "3.3",
+            "dps": {"devId": WIFI_PLUG["id"], "dps": {"1": False}},
+        },
+        {
+            "id": "bfswitch000000000001",
+            "ip": "192.0.2.30",
+            "uuid": "uuid0000001122334406",
+            "productKey": "prod-switch-panel",
+            "name": "2F switch panel",
+            "key": "panelkey00000001",
+            "err": "Unable to poll",
+            "ver": "3.5",
+        },
+    ],
+}
+
+
+def _snapshot():
+    entries, _ = parse_snapshot_json(json.dumps(SNAPSHOT_SAMPLE))
+    return entries
+
+
+def test_parse_snapshot_json_strips_secrets():
+    entries, skipped = parse_snapshot_json(json.dumps(SNAPSHOT_SAMPLE))
+
+    assert skipped == 0
+    assert [entry["id"] for entry in entries] == [
+        GATEWAY["id"],
+        WIFI_PLUG["id"],
+        "bfswitch000000000001",
+    ]
+    gateway = entries[0]
+    assert gateway == {
+        "id": GATEWAY["id"],
+        "ip": "192.0.2.10",
+        "name": "1F Gateway",
+        "version": "3.4",
+        "product_key": "prod-gateway",
+    }
+    # Local key / DPS / MAC never survive parsing or storage.
+    stored = json.dumps(serialize_snapshot(entries))
+    assert "gatewaykey000001" not in stored
+    assert "00:11:22:33:44:01" not in stored
+    assert "dps" not in stored
+
+
+def test_parse_snapshot_json_skips_and_rejects():
+    entries, skipped = parse_snapshot_json(
+        json.dumps(
+            {
+                "devices": [
+                    {"id": "a", "ip": "192.0.2.1"},
+                    {"id": "a", "ip": "192.0.2.2"},  # duplicate
+                    {"id": "b"},  # no ip
+                    {"ip": "192.0.2.3"},  # no id
+                    "junk",
+                ]
+            }
+        )
+    )
+    assert [entry["id"] for entry in entries] == ["a"]
+    assert skipped == 4
+
+    with pytest.raises(DevicesJsonError) as err:
+        parse_snapshot_json('{"devices": [{"id": "x", "key": "supersecret01",}]}')
+    assert "supersecret01" not in str(err.value)
+    with pytest.raises(DevicesJsonError):
+        parse_snapshot_json('{"devices": []}')
+    with pytest.raises(DevicesJsonError):
+        parse_snapshot_json("   ")
+
+
+def test_snapshot_serialize_deserialize_roundtrip_and_garbage():
+    entries = _snapshot()
+    restored = deserialize_snapshot(
+        json.loads(json.dumps(serialize_snapshot(entries)))
+    )
+    assert restored == entries
+    assert deserialize_snapshot(None) == []
+    assert deserialize_snapshot("junk") == []
+    assert deserialize_snapshot([{"id": "x"}, None, "junk"]) == []
+
+
+def test_resolve_device_host_own_ip_ignores_gateway():
+    devices = {device["id"]: device for device in _library()}
+    target = resolve_device_host(
+        devices[WIFI_PLUG["id"]],
+        _snapshot(),
+        gateway_id=GATEWAY["id"],
+        manual_ip="192.0.2.99",
+        protocol_choice="3.4",
+    )
+    assert target == {
+        "host_ip": "192.0.2.20",
+        "gateway_id": None,
+        # Left at default 3.4: snapshot version 3.3 wins.
+        "protocol_version": "3.3",
+        "product_key": "prod-plug",
+    }
+    # Explicit non-default choice wins over the snapshot version.
+    target = resolve_device_host(
+        devices[WIFI_PLUG["id"]], _snapshot(), None, None, "3.5"
+    )
+    assert target["protocol_version"] == "3.5"
+
+
+def test_resolve_device_host_sub_device_needs_gateway():
+    devices = {device["id"]: device for device in _library()}
+    sub = devices[SUB_SWITCH["id"]]
+
+    # No gateway and no manual IP: cannot resolve.
+    assert resolve_device_host(sub, _snapshot(), None, None) is None
+    assert resolve_device_host(sub, _snapshot(), None, "  ") is None
+    assert resolve_device_host(sub, [], GATEWAY["id"], None) is None
+
+    target = resolve_device_host(sub, _snapshot(), GATEWAY["id"], None)
+    assert target["host_ip"] == "192.0.2.10"
+    assert target["gateway_id"] == GATEWAY["id"]
+    assert target["protocol_version"] == "3.4"
+
+    # Manual IP works without a gateway selection.
+    target = resolve_device_host(sub, _snapshot(), None, " 192.0.2.77 ")
+    assert target["host_ip"] == "192.0.2.77"
+    assert target["gateway_id"] is None
+
+    # Manual IP overrides the selected gateway's IP but keeps its id.
+    target = resolve_device_host(
+        sub, _snapshot(), GATEWAY["id"], "192.0.2.78", "3.5"
+    )
+    assert target["host_ip"] == "192.0.2.78"
+    assert target["gateway_id"] == GATEWAY["id"]
+    assert target["protocol_version"] == "3.5"
+
+
+def test_apply_library_update_only_filled_boxes():
+    devices = _library()
+    snapshot = _snapshot()
+
+    # Only snapshot filled: devices kept as-is.
+    new_devices, new_snapshot = apply_library_update(
+        devices,
+        snapshot,
+        devices_text="",
+        snapshot_text=json.dumps(
+            {"devices": [{"id": "newgw", "ip": "192.0.2.50", "ver": "3.5"}]}
+        ),
+    )
+    assert new_devices == devices
+    assert [entry["id"] for entry in new_snapshot] == ["newgw"]
+
+    # Only devices filled: snapshot kept as-is.
+    new_devices, new_snapshot = apply_library_update(
+        devices, snapshot, devices_text=_dump([WIFI_PLUG]), snapshot_text=None
+    )
+    assert [device["id"] for device in new_devices] == [WIFI_PLUG["id"]]
+    assert new_snapshot == snapshot
+
+    with pytest.raises(DevicesJsonError):
+        apply_library_update(devices, snapshot, "", "  ")
+    with pytest.raises(DevicesJsonError):
+        apply_library_update(devices, snapshot, "not json", None)
+
+
+def test_translation_key_parity():
+    translations = (
+        pathlib.Path(__file__).parent.parent
+        / "custom_components"
+        / "localtuya"
+        / "translations"
+    )
+
+    def key_paths(data, prefix=""):
+        paths = set()
+        if isinstance(data, dict):
+            for key, value in data.items():
+                paths.add(prefix + key)
+                paths |= key_paths(value, prefix + key + ".")
+        return paths
+
+    en_keys = key_paths(
+        json.loads((translations / "en.json").read_text(encoding="utf-8"))
+    )
+    files = sorted(translations.glob("*.json"))
+    assert (translations / "zh-Hant.json") in files
+    for path in files:
+        keys = key_paths(json.loads(path.read_text(encoding="utf-8")))
+        assert keys == en_keys, f"{path.name} key set differs from en.json"

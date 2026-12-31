@@ -45,7 +45,12 @@
             "entity_already_configured": "Esta entidad ya ha sido configurada.",
             "address_in_use": "El puerto TCP 6668 (utilizado para el descubrimiento) ya está en uso. Comprueba que ninguna otra integración lo esté utilizando.",
             "discovery_failed": "Algo ha fallado al descubrir los dispositivos. Consulta el registro para más detalles. Si el problema persiste, crea una nueva incidencia (incluyendo los registros de depuración).",
-            "empty_dps": "La conexión con el dispositivo se ha realizado correctamente, pero no se han encontrado datapoints. Vuelve a realizar la configuración. Si el problema persiste, crea una nueva incidencia (incluyendo los registros de depuración)."
+            "empty_dps": "La conexión con el dispositivo se ha realizado correctamente, pero no se han encontrado datapoints. Vuelve a realizar la configuración. Si el problema persiste, crea una nueva incidencia (incluyendo los registros de depuración).",
+            "invalid_devices_json": "Could not import devices. {msg}",
+            "invalid_snapshot_json": "Could not import snapshot. {msg}",
+            "import_no_device_selected": "Select a device first. If the list is empty, check Update your gateway / devices and paste your devices.json there.",
+            "import_gateway_required": "This device has no IP of its own. Select its gateway, or enter the gateway IP manually.",
+            "import_nothing_to_update": "Paste snapshot.json and/or devices.json content, or check the clear option."
         },
         "step": {
             "yaml_import": {
@@ -57,6 +62,7 @@
                 "description": "Selecciona una opción para continuar.",
                 "menu_options": {
                     "add_device": "Añadir nuevo dispositivo",
+                    "import_devices_json": "Import devices from devices.json",
                     "edit_device": "Reconfigurar dispositivo existente",
                     "configure_cloud": "Gestionar cuenta de la API en la nube"
                 }
@@ -67,6 +73,26 @@
                 "data": {
                     "selected_device": "Dispositivos detectados",
                     "mass_configure": "Configurar automáticamente todos los dispositivos reconocidos"
+                }
+            },
+            "import_devices_json": {
+                "title": "Import devices from devices.json",
+                "description": "Stored: {device_count} device(s) from devices.json, {snapshot_count} snapshot entr(ies); {hidden_count} already configured device(s) are hidden.\n\nPick a device to add. Devices showing an IP are reached directly and need no gateway. Devices marked (no IP — select gateway) are sub-devices: select the gateway they are paired with, or enter its IP manually.\n\nProtocol: leave it at 3.4 to use the version from snapshot.json when known; pick 3.3 or 3.5 to force a version.\n\nFirst time here, or lists outdated? Check Update your gateway / devices below and submit to paste your snapshot.json (gateway list) and devices.json.",
+                "data": {
+                    "import_selected_device": "Device",
+                    "import_gateway": "Gateway (optional — only if device has no IP)",
+                    "import_manual_gateway_ip": "Manual gateway IP (optional)",
+                    "protocol_version": "Protocol Version",
+                    "import_update_lists": "Update your gateway / devices"
+                }
+            },
+            "import_devices_update": {
+                "title": "Update your gateway / devices",
+                "description": "Currently stored: {device_count} device(s) from devices.json, {snapshot_count} snapshot entr(ies).\n\nPaste TinyTuya's snapshot.json (LAN scan: gateways and Wi-Fi devices with their IPs) and/or devices.json (all devices including Zigbee sub-devices). Fill in only what you want to update; the other list is kept. Submitting returns to the device selection with the updated lists.\n\nThe pasted content contains local keys, so only paste it here and do not share it elsewhere. {msg}",
+                "data": {
+                    "snapshot_json": "snapshot.json content (gateway list)",
+                    "devices_json": "devices.json content (device list)",
+                    "clear_devices_json_library": "Clear the stored gateway / device lists instead"
                 }
             },
             "edit_device": {
@@ -244,6 +270,7 @@
                     "key_study_dp": "(Opcional) DP de aprendizaje de teclas (normalmente 7)",
                     "lock_state_dp": "(Opcional) DP del estado del bloqueo",
                     "jammed_dp": "(Opcional) DP de atasco",
+                    "remote_key_dp": "(Optional) Remote unlock key DP (remote_no_pd_setkey) — enables code-based remote unlock",
                     "target_temperature_high_dp": "(Opcional) DP de temperatura objetivo alta",
                     "target_temperature_low_dp": "(Opcional) DP de temperatura objetivo baja",
                     "color_mode_set": "Conjunto de modos admitidos (déjalo por defecto si no estás seguro)",

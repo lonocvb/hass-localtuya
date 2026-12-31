@@ -1,5 +1,4 @@
 {
-    "title": "LocalTuya",
     "config": {
         "abort": {
             "already_configured": "Tài khoản này đã được cấu hình.",
@@ -46,7 +45,12 @@
             "entity_already_configured": "Thực thể này đã được cấu hình.",
             "address_in_use": "Cổng TCP 6668 (dùng cho khám phá thiết bị) đang được sử dụng. Kiểm tra xem có tích hợp nào khác đang dùng không.",
             "discovery_failed": "Có lỗi khi khám phá thiết bị. Xem log để biết chi tiết. Nếu vẫn lỗi, hãy tạo issue mới (kèm debug log).",
-            "empty_dps": "Kết nối thiết bị thành công nhưng không tìm thấy datapoint nào. Hãy thử lại. Nếu vẫn lỗi, hãy tạo issue mới (kèm debug log)."
+            "empty_dps": "Kết nối thiết bị thành công nhưng không tìm thấy datapoint nào. Hãy thử lại. Nếu vẫn lỗi, hãy tạo issue mới (kèm debug log).",
+            "invalid_devices_json": "Could not import devices. {msg}",
+            "invalid_snapshot_json": "Could not import snapshot. {msg}",
+            "import_no_device_selected": "Select a device first. If the list is empty, check Update your gateway / devices and paste your devices.json there.",
+            "import_gateway_required": "This device has no IP of its own. Select its gateway, or enter the gateway IP manually.",
+            "import_nothing_to_update": "Paste snapshot.json and/or devices.json content, or check the clear option."
         },
         "step": {
             "yaml_import": {
@@ -58,6 +62,7 @@
                 "description": "Chọn một tùy chọn để tiếp tục.",
                 "menu_options": {
                     "add_device": "Thêm thiết bị mới",
+                    "import_devices_json": "Import devices from devices.json",
                     "edit_device": "Cấu hình lại thiết bị",
                     "configure_cloud": "Quản lý tài khoản Cloud API"
                 }
@@ -68,6 +73,26 @@
                 "data": {
                     "selected_device": "Thiết bị đã phát hiện",
                     "mass_configure": "Tự động cấu hình tất cả thiết bị nhận diện được"
+                }
+            },
+            "import_devices_json": {
+                "title": "Import devices from devices.json",
+                "description": "Stored: {device_count} device(s) from devices.json, {snapshot_count} snapshot entr(ies); {hidden_count} already configured device(s) are hidden.\n\nPick a device to add. Devices showing an IP are reached directly and need no gateway. Devices marked (no IP — select gateway) are sub-devices: select the gateway they are paired with, or enter its IP manually.\n\nProtocol: leave it at 3.4 to use the version from snapshot.json when known; pick 3.3 or 3.5 to force a version.\n\nFirst time here, or lists outdated? Check Update your gateway / devices below and submit to paste your snapshot.json (gateway list) and devices.json.",
+                "data": {
+                    "import_selected_device": "Device",
+                    "import_gateway": "Gateway (optional — only if device has no IP)",
+                    "import_manual_gateway_ip": "Manual gateway IP (optional)",
+                    "protocol_version": "Protocol Version",
+                    "import_update_lists": "Update your gateway / devices"
+                }
+            },
+            "import_devices_update": {
+                "title": "Update your gateway / devices",
+                "description": "Currently stored: {device_count} device(s) from devices.json, {snapshot_count} snapshot entr(ies).\n\nPaste TinyTuya's snapshot.json (LAN scan: gateways and Wi-Fi devices with their IPs) and/or devices.json (all devices including Zigbee sub-devices). Fill in only what you want to update; the other list is kept. Submitting returns to the device selection with the updated lists.\n\nThe pasted content contains local keys, so only paste it here and do not share it elsewhere. {msg}",
+                "data": {
+                    "snapshot_json": "snapshot.json content (gateway list)",
+                    "devices_json": "devices.json content (device list)",
+                    "clear_devices_json_library": "Clear the stored gateway / device lists instead"
                 }
             },
             "edit_device": {
@@ -117,16 +142,16 @@
                 "title": "Cấu hình thực thể thiết bị",
                 "description": "LocalTuya sẽ cố gắng tự động phát hiện cấu hình còn lại. Nếu không hoạt động hoặc muốn tùy chỉnh, chọn `thủ công`.",
                 "menu_options": {
-                    "auto_configure_device":"Tự động phát hiện thực thể",
+                    "auto_configure_device": "Tự động phát hiện thực thể",
                     "pick_entity_type": "Cấu hình thực thể thủ công",
-                    "choose_template":"Dùng template đã lưu"
+                    "choose_template": "Dùng template đã lưu"
                 }
             },
             "auto_configure_device": {
                 "title": "Tự động cấu hình",
                 "description": "Có lỗi: {err_msg}. Nếu không rõ lý do, hãy kiểm tra log.",
                 "menu_options": {
-                    "device_setup_method":"Quay lại chọn phương thức cấu hình"
+                    "device_setup_method": "Quay lại chọn phương thức cấu hình"
                 }
             },
             "pick_entity_type": {
@@ -135,10 +160,10 @@
                 "data": {
                     "platform_to_add": "Chọn thực thể",
                     "no_additional_entities": "Kết thúc cấu hình",
-                    "use_template" : "Nhập file template"
+                    "use_template": "Nhập file template"
                 }
             },
-            "choose_template":{
+            "choose_template": {
                 "title": "Nhập file template",
                 "description": "File template nằm trong thư mục `templates` ([Xem thêm]({templates_info_url})).",
                 "data": {
@@ -183,7 +208,7 @@
                     "clean_area_dp": "DP diện tích làm sạch (thường là 32)",
                     "clean_record_dp": "DP lịch sử làm sạch (thường là 34)",
                     "locate_dp": "DP định vị (thường là 31)",
-                    "pause_dp":"DP tạm dừng",
+                    "pause_dp": "DP tạm dừng",
                     "paused_state": "Trạng thái tạm dừng (pause, paused, v.v.)",
                     "stop_status": "Trạng thái dừng",
                     "brightness": "Độ sáng (chỉ cho màu trắng)",
@@ -204,7 +229,7 @@
                     "fan_speed_min": "Tốc độ quạt nhỏ nhất (số nguyên)",
                     "fan_speed_max": "Tốc độ quạt lớn nhất (số nguyên)",
                     "fan_speed_ordered_list": "Danh sách tốc độ quạt (ghi đè min/max), cách nhau bằng dấu phẩy ','",
-                    "fan_direction":"DP hướng quạt",
+                    "fan_direction": "DP hướng quạt",
                     "fan_direction_forward": "Chuỗi DP tiến",
                     "fan_direction_reverse": "Chuỗi DP lùi",
                     "fan_dps_type": "Kiểu giá trị DP",
@@ -241,13 +266,14 @@
                     "min_humidity": "Đặt độ ẩm tối thiểu hỗ trợ",
                     "max_humidity": "Đặt độ ẩm tối đa hỗ trợ",
                     "alarm_supported_states": "Các trạng thái thiết bị hỗ trợ",
-                    "receive_dp":"DP nhận tín hiệu (mặc định là 202)",
-                    "key_study_dp":"(Tùy chọn) DP học phím (thường là 7)",
-                    "lock_state_dp":"(Tùy chọn) DP trạng thái khóa",
-                    "jammed_dp":"(Tùy chọn) DP kẹt",
-                    "target_temperature_high_dp":"(Tùy chọn) DP nhiệt độ cao mục tiêu",
-                    "target_temperature_low_dp":"(Tùy chọn) DP nhiệt độ thấp mục tiêu",
-                    "color_mode_set":"Bộ chế độ màu hỗ trợ (để mặc định nếu không chắc)",
+                    "receive_dp": "DP nhận tín hiệu (mặc định là 202)",
+                    "key_study_dp": "(Tùy chọn) DP học phím (thường là 7)",
+                    "lock_state_dp": "(Tùy chọn) DP trạng thái khóa",
+                    "jammed_dp": "(Tùy chọn) DP kẹt",
+                    "remote_key_dp": "(Optional) Remote unlock key DP (remote_no_pd_setkey) — enables code-based remote unlock",
+                    "target_temperature_high_dp": "(Tùy chọn) DP nhiệt độ cao mục tiêu",
+                    "target_temperature_low_dp": "(Tùy chọn) DP nhiệt độ thấp mục tiêu",
+                    "color_mode_set": "Bộ chế độ màu hỗ trợ (để mặc định nếu không chắc)",
                     "reset_timer": "(Tùy chọn) Hẹn giờ đặt lại trạng thái về tắt",
                     "swing_mode_dp": "(Tùy chọn) DP quay dọc",
                     "swing_modes": "(Tùy chọn) Các chế độ quay dọc",
@@ -255,20 +281,21 @@
                     "swing_horizontal_modes": "(Tùy chọn) Các chế độ quay ngang"
                 },
                 "data_description": {
-                    "hvac_mode_set":"Mỗi dòng là [ hvac_mode: device_value ] [Các chế độ HVAC hỗ trợ]({hvac_modes_url})",
-                    "hvac_action_set":"Mỗi dòng là [ hvac_action: device_value ] [Các trạng thái HVAC hỗ trợ]({hvac_actions_url})",
-                    "preset_set":"Mỗi dòng là [ device_value: tên thân thiện ]",
-                    "scene_values":"Mỗi dòng là [ device_value: tên thân thiện ]",
-                    "select_options":"Mỗi dòng là [ device_value: tên thân thiện ]",
-                    "swing_modes":"Mỗi dòng là [ device_value: tên thân thiện ]",
-                    "swing_horizontal_modes":"Mỗi dòng là [ device_value: tên thân thiện ]",
-                    "alarm_supported_states":"Mỗi dòng là [ trạng thái hỗ trợ: device value ] [Các trạng thái hỗ trợ]({alarm_states_url})",
-                    "humidifier_available_modes":"Mỗi dòng là [ device_value: tên thân thiện ]",
-                    "fan_speed_list":"Mỗi dòng là [ device_value: tên thân thiện ]",
+                    "hvac_mode_set": "Mỗi dòng là [ hvac_mode: device_value ] [Các chế độ HVAC hỗ trợ]({hvac_modes_url})",
+                    "hvac_action_set": "Mỗi dòng là [ hvac_action: device_value ] [Các trạng thái HVAC hỗ trợ]({hvac_actions_url})",
+                    "preset_set": "Mỗi dòng là [ device_value: tên thân thiện ]",
+                    "scene_values": "Mỗi dòng là [ device_value: tên thân thiện ]",
+                    "select_options": "Mỗi dòng là [ device_value: tên thân thiện ]",
+                    "swing_modes": "Mỗi dòng là [ device_value: tên thân thiện ]",
+                    "swing_horizontal_modes": "Mỗi dòng là [ device_value: tên thân thiện ]",
+                    "alarm_supported_states": "Mỗi dòng là [ trạng thái hỗ trợ: device value ] [Các trạng thái hỗ trợ]({alarm_states_url})",
+                    "humidifier_available_modes": "Mỗi dòng là [ device_value: tên thân thiện ]",
+                    "fan_speed_list": "Mỗi dòng là [ device_value: tên thân thiện ]",
                     "device_class": "Tìm hiểu thêm về [Device Classes]({device_classes_url})",
                     "state_class": "Tìm hiểu thêm về [State Classes]({state_classes_url})"
                 }
             }
         }
-    }
+    },
+    "title": "LocalTuya"
 }

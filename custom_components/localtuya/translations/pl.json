@@ -45,7 +45,12 @@
             "entity_already_configured": "Ta encja została już skonfigurowana.",
             "address_in_use": "Port TCP 6668 (używany do wykrywania) jest już używany. Sprawdź, czy nie używa go żadna inna integracja.",
             "discovery_failed": "Coś nie powiodło się podczas wykrywania urządzeń. Szczegóły znajdziesz w logu. Jeśli problem będzie się powtarzał, utwórz nowy problem (w tym dzienniki debugowania)..",
-            "empty_dps": "Połączenie z urządzeniem powiodło się, ale nie znaleziono żadnych punktów danych. Spróbuj ponownie dokonać konfiguracji. Jeśli problem będzie się powtarzał, utwórz nowy problem (w tym dzienniki debugowania)."
+            "empty_dps": "Połączenie z urządzeniem powiodło się, ale nie znaleziono żadnych punktów danych. Spróbuj ponownie dokonać konfiguracji. Jeśli problem będzie się powtarzał, utwórz nowy problem (w tym dzienniki debugowania).",
+            "invalid_devices_json": "Could not import devices. {msg}",
+            "invalid_snapshot_json": "Could not import snapshot. {msg}",
+            "import_no_device_selected": "Select a device first. If the list is empty, check Update your gateway / devices and paste your devices.json there.",
+            "import_gateway_required": "This device has no IP of its own. Select its gateway, or enter the gateway IP manually.",
+            "import_nothing_to_update": "Paste snapshot.json and/or devices.json content, or check the clear option."
         },
         "step": {
             "yaml_import": {
@@ -57,6 +62,7 @@
                 "description": "Wybierz opcję, aby kontynuować.",
                 "menu_options": {
                     "add_device": "Dodaj nowe urządzenie",
+                    "import_devices_json": "Import devices from devices.json",
                     "edit_device": "Skonfiguruj ponownie istniejące urządzenie",
                     "configure_cloud": "Zarządzaj kontem Cloud API"
                 }
@@ -67,6 +73,26 @@
                 "data": {
                     "selected_device": "Znalezione urządzenia",
                     "mass_configure": "Skonfiguruj automatycznie wszystkie rozpoznane urządzenia"
+                }
+            },
+            "import_devices_json": {
+                "title": "Import devices from devices.json",
+                "description": "Stored: {device_count} device(s) from devices.json, {snapshot_count} snapshot entr(ies); {hidden_count} already configured device(s) are hidden.\n\nPick a device to add. Devices showing an IP are reached directly and need no gateway. Devices marked (no IP — select gateway) are sub-devices: select the gateway they are paired with, or enter its IP manually.\n\nProtocol: leave it at 3.4 to use the version from snapshot.json when known; pick 3.3 or 3.5 to force a version.\n\nFirst time here, or lists outdated? Check Update your gateway / devices below and submit to paste your snapshot.json (gateway list) and devices.json.",
+                "data": {
+                    "import_selected_device": "Device",
+                    "import_gateway": "Gateway (optional — only if device has no IP)",
+                    "import_manual_gateway_ip": "Manual gateway IP (optional)",
+                    "protocol_version": "Protocol Version",
+                    "import_update_lists": "Update your gateway / devices"
+                }
+            },
+            "import_devices_update": {
+                "title": "Update your gateway / devices",
+                "description": "Currently stored: {device_count} device(s) from devices.json, {snapshot_count} snapshot entr(ies).\n\nPaste TinyTuya's snapshot.json (LAN scan: gateways and Wi-Fi devices with their IPs) and/or devices.json (all devices including Zigbee sub-devices). Fill in only what you want to update; the other list is kept. Submitting returns to the device selection with the updated lists.\n\nThe pasted content contains local keys, so only paste it here and do not share it elsewhere. {msg}",
+                "data": {
+                    "snapshot_json": "snapshot.json content (gateway list)",
+                    "devices_json": "devices.json content (device list)",
+                    "clear_devices_json_library": "Clear the stored gateway / device lists instead"
                 }
             },
             "edit_device": {
@@ -116,16 +142,16 @@
                 "title": "Skonfiguruj encje urządzenia",
                 "description": "LocalTuya spróbuje automatycznie znaleść resztę konfiguracji. Jeśli jednak to nie zadziała na Twoim urządzeniu lub chcesz dostosować ustawienia, wybierz opcję „ręczną”.",
                 "menu_options": {
-                    "auto_configure_device":"Automatycznie wykrywaj encje urządzenia",
+                    "auto_configure_device": "Automatycznie wykrywaj encje urządzenia",
                     "pick_entity_type": "Skonfiguruj ręcznie enje urządzenia",
-                    "choose_template":"Użyj zapisanego szablonu"
+                    "choose_template": "Użyj zapisanego szablonu"
                 }
             },
             "auto_configure_device": {
                 "title": "Automatyczna konfiguracja",
                 "description": "Wystąpił błąd: {err_msg}. Jeśli przyczyna nie jest widoczna, sprawdź dzienniki.",
                 "menu_options": {
-                    "device_setup_method":"Wróć do metody konfiguracji"
+                    "device_setup_method": "Wróć do metody konfiguracji"
                 }
             },
             "pick_entity_type": {
@@ -134,10 +160,10 @@
                 "data": {
                     "platform_to_add": "Wybierz encję",
                     "no_additional_entities": "Zakończ konfigurowanie encji",
-                    "use_template" : "Importuj plik szablonu"
+                    "use_template": "Importuj plik szablonu"
                 }
             },
-            "choose_template":{
+            "choose_template": {
                 "title": "Importuj plik szablonu",
                 "description": "Pliki szablonów znajdują się w katalogu `templates` ([Więcej informacji]({templates_info_url})).",
                 "data": {
@@ -182,7 +208,7 @@
                     "clean_area_dp": "DP obszaru czyszczenia (zazwyczaj 32)",
                     "clean_record_dp": "DP zapisu czyszczenia (zazwyczaj 34)",
                     "locate_dp": "DP lokalizacji (zazwyczaj 31)",
-                    "pause_dp":"Pause DP",
+                    "pause_dp": "Pause DP",
                     "paused_state": "Stan pauzy (pauza, itp)",
                     "stop_status": "Status zatrzymania",
                     "brightness": "Jasność (tylko dla koloru białego)",
@@ -203,15 +229,15 @@
                     "fan_speed_min": "minimalna prędkość wentylatora",
                     "fan_speed_max": "maksymalna prędkośc wentylatora",
                     "fan_speed_ordered_list": "Lista trybów prędkości wentylatora (zastępuje prędkość min./maks.), wpisy oddzielaj przecinkami ','",
-                    "fan_direction":"DP kierunku wentylatora",
+                    "fan_direction": "DP kierunku wentylatora",
                     "fan_direction_forward": "DP do przodu",
                     "fan_direction_reverse": "DP do tyłu",
                     "fan_dps_type": "DP typu",
                     "current_temperature_dp": "Obecna temperatura",
                     "target_temperature_dp": "Docelowa temperatura",
                     "temperature_step": "Krok temperatury (opcjonalnie)",
-                    "max_temp": "Maksymalna temperatura (liczba)",
-                    "min_temp": "Minimalna temperatura (liczba)",
+                    "min_temperature": "Min Temperature",
+                    "max_temperature": "Max Temperature",
                     "precision": "Precyzja (opcjonalnie, dla wartości DPs)",
                     "target_precision": "Dokładność docelowa (opcjonalnie, dla wartości DP)",
                     "temperature_unit": "(opcjonalnie) Jednostka temperatury",
@@ -240,18 +266,31 @@
                     "min_humidity": "Ustaw minimalną obsługiwaną wilgotność",
                     "max_humidity": "Ustaw maksymalną obsługiwaną wilgotność",
                     "alarm_supported_states": "States supported by the device",
-                    "receive_dp":"Receiving signals DP. (default is 202)",
-                    "key_study_dp":"(Optional) Key Study DP (usually 7)"
+                    "receive_dp": "Receiving signals DP. (default is 202)",
+                    "key_study_dp": "(Optional) Key Study DP (usually 7)",
+                    "lock_state_dp": "(Optional) Lock state DP",
+                    "jammed_dp": "(Optional) Jam DP",
+                    "remote_key_dp": "(Optional) Remote unlock key DP (remote_no_pd_setkey) — enables code-based remote unlock",
+                    "target_temperature_high_dp": "(Optional) Target Temperature High DP",
+                    "target_temperature_low_dp": "(Optional) Target Temperature Low DP",
+                    "color_mode_set": "Supported modes set (Leave as default if you aren't sure)",
+                    "reset_timer": "(Optional) Interval timer to reset state to off",
+                    "swing_mode_dp": "(Optional) Vertical swing DP",
+                    "swing_modes": "(Optional) Available Vertical swing options",
+                    "swing_horizontal_dp": "(Optional) Horizontal swing DP",
+                    "swing_horizontal_modes": "(Optional) Available horizontal swing options"
                 },
                 "data_description": {
-                    "hvac_mode_set":"Każda linia reprezentuje [ hvac_mode: device_value ] [Obsługiwane tryby HVAC]({hvac_modes_url})",
-                    "hvac_action_set":"Każda linia reprezentuje [ hvac_action: device_value ] [Obsługiwane działania HVAC]({hvac_actions_url})",
-                    "preset_set":"Każda linia reprezentuje [ device_value: friendly name ]",
-                    "scene_values":"Każda linia reprezentuje [ device_value: friendly name ]",
-                    "select_options":"Każda linia reprezentuje [ device_value: friendly name ]",
-                    "alarm_supported_states":"Each line represents [ supported state: device value ] [Supported States]({alarm_states_url})",
-                    "humidifier_available_modes":"Każda linia reprezentuje [ device_value: friendly name ]",
-                    "fan_speed_list":"Każda linia reprezentuje [ device_value: friendly name ]",
+                    "hvac_mode_set": "Każda linia reprezentuje [ hvac_mode: device_value ] [Obsługiwane tryby HVAC]({hvac_modes_url})",
+                    "hvac_action_set": "Każda linia reprezentuje [ hvac_action: device_value ] [Obsługiwane działania HVAC]({hvac_actions_url})",
+                    "preset_set": "Każda linia reprezentuje [ device_value: friendly name ]",
+                    "scene_values": "Każda linia reprezentuje [ device_value: friendly name ]",
+                    "select_options": "Każda linia reprezentuje [ device_value: friendly name ]",
+                    "swing_modes": "Each line represents [ device_value: friendly name ]",
+                    "swing_horizontal_modes": "Each line represents [ device_value: friendly name ]",
+                    "alarm_supported_states": "Each line represents [ supported state: device value ] [Supported States]({alarm_states_url})",
+                    "humidifier_available_modes": "Każda linia reprezentuje [ device_value: friendly name ]",
+                    "fan_speed_list": "Każda linia reprezentuje [ device_value: friendly name ]",
                     "device_class": "Dowiedz się więcej o [Klasach urządzeń]({device_classes_url})",
                     "state_class": "Dowiedz się więcej o [Klasach stanów]({state_classes_url})"
                 }

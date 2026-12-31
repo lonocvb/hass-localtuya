@@ -73,10 +73,11 @@ CONF_ADD_DEVICE = "add_device"
 CONF_EDIT_DEVICE = "edit_device"
 CONF_CONFIGURE_CLOUD = "configure_cloud"
 CONF_IMPORT_DEVICES_JSON = "import_devices_json"
-CONF_ADD_DEVICE_FROM_DEVICES_JSON = "add_device_from_devices_json"
 # Options keys for the stored TinyTuya devices.json library: the parsed
-# device list and the gateway IPs remembered while adding from it.
+# device list, the snapshot.json scan entries (id/ip/name/version/
+# product_key only) and gateway IPs remembered while adding from it.
 CONF_DEVICES_JSON_LIBRARY = "devices_json_library"
+CONF_DEVICES_JSON_SNAPSHOT = "devices_json_snapshot"
 CONF_DEVICES_JSON_GATEWAY_IPS = "devices_json_gateway_ips"
 CONF_NO_CLOUD = "no_cloud"
 CONF_MANUAL_DPS = "manual_dps_strings"
