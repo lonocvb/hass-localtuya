@@ -1524,7 +1524,8 @@ SELECTS["wxkg"] = (
         id=(DPCode.SWITCH1_VALUE, DPCode.SWITCH_TYPE_1),
         name="Switch 1",
         icon="mdi:square-outline",
-        entity_category=EntityCategory.CONFIG,
+        # Primary category: scene switch buttons are the
+        # device's main function, not configuration.
         custom_configs=localtuya_selector(
             {
                 "single_click": "Single click",
@@ -1538,7 +1539,8 @@ SELECTS["wxkg"] = (
         id=(DPCode.SWITCH2_VALUE, DPCode.SWITCH_TYPE_2),
         name="Switch 2",
         icon="mdi:palette-outline",
-        entity_category=EntityCategory.CONFIG,
+        # Primary category: scene switch buttons are the
+        # device's main function, not configuration.
         custom_configs=localtuya_selector(
             {
                 "single_click": "Single click",
@@ -1552,7 +1554,8 @@ SELECTS["wxkg"] = (
         id=(DPCode.SWITCH3_VALUE, DPCode.SWITCH_TYPE_3),
         name="Switch 3",
         icon="mdi:palette-outline",
-        entity_category=EntityCategory.CONFIG,
+        # Primary category: scene switch buttons are the
+        # device's main function, not configuration.
         custom_configs=localtuya_selector(
             {
                 "single_click": "Single click",
@@ -1566,7 +1569,8 @@ SELECTS["wxkg"] = (
         id=(DPCode.SWITCH4_VALUE, DPCode.SWITCH_TYPE_4),
         name="Switch 4",
         icon="mdi:palette-outline",
-        entity_category=EntityCategory.CONFIG,
+        # Primary category: scene switch buttons are the
+        # device's main function, not configuration.
         custom_configs=localtuya_selector(
             {
                 "single_click": "Single click",
@@ -1580,7 +1584,8 @@ SELECTS["wxkg"] = (
         id=(DPCode.SWITCH5_VALUE, DPCode.SWITCH_TYPE_5),
         name="Switch 5",
         icon="mdi:palette-outline",
-        entity_category=EntityCategory.CONFIG,
+        # Primary category: scene switch buttons are the
+        # device's main function, not configuration.
         custom_configs=localtuya_selector(
             {
                 "single_click": "Single click",

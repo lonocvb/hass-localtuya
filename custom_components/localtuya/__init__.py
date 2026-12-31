@@ -43,6 +43,7 @@ from .const import (
     PLATFORMS,
 )
 
+from .core.entity_category import migrate_scene_switch_categories
 from .discovery import TuyaDiscovery
 
 _LOGGER = logging.getLogger(__name__)
@@ -349,6 +350,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     else:
         entry.async_create_background_task(
             hass, tuya_api.async_connect(), "localtuya-cloudAPI"
+        )
+
+    # Scene switch button selects are primary entities, not config:
+    # migrate stored entity configs (and the entity registry) created
+    # before that default changed, so existing devices show up on the
+    # automatic area dashboard without being re-added. Idempotent and
+    # runs before the update listener is registered, so updating the
+    # entry here does not trigger a reload loop.
+    migrated_devices, migrated_entities = migrate_scene_switch_categories(
+        entry.data.get(CONF_DEVICES) or {}
+    )
+    if migrated_entities:
+        new_data = {**entry.data, CONF_DEVICES: migrated_devices}
+        hass.config_entries.async_update_entry(entry, data=new_data)
+        ent_reg = er.async_get(hass)
+        for dev_id, dp_id in migrated_entities:
+            entity_id = ent_reg.async_get_entity_id(
+                "select", DOMAIN, f"local_{dev_id}_{dp_id}"
+            )
+            if entity_id:
+                ent_reg.async_update_entity(entity_id, entity_category=None)
+        _LOGGER.info(
+            "Migrated %s scene switch select entities to primary category",
+            len(migrated_entities),
         )
 
     hass_localtuya = HassLocalTuyaData(tuya_api, {})
