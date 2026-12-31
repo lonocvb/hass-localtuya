@@ -215,6 +215,7 @@ def build_import_payload(
             "gwId": device_id,
             "version": protocol_version,
             "productKey": device.get(FIELD_PRODUCT_ID),
+            FIELD_NODE_ID: device.get(FIELD_NODE_ID),
         }
         gateway_id = gateway_assignments.get(device_id)
         if device[FIELD_SUB] and gateway_id:
@@ -250,3 +251,122 @@ def merge_cloud_data(
                 combined[key] = value
         merged[device_id] = combined
     return merged
+
+
+# ---------------------------------------------------------------------------
+# Stored library helpers
+#
+# The parsed device list can be persisted in the config entry options so
+# devices can be added one at a time later, without pasting devices.json
+# again. These helpers convert between the in-memory normalized dicts and
+# the JSON-safe stored form, and cover the small decisions the
+# add-from-library flow needs. They stay Home Assistant free for testing.
+# ---------------------------------------------------------------------------
+
+_LIBRARY_FIELDS = (
+    FIELD_ID,
+    FIELD_NAME,
+    FIELD_LOCAL_KEY,
+    FIELD_NODE_ID,
+    FIELD_SUB,
+    FIELD_CATEGORY,
+    FIELD_PRODUCT_NAME,
+    FIELD_PRODUCT_ID,
+    FIELD_MODEL,
+)
+
+
+def serialize_library(devices: list[dict]) -> list[dict]:
+    """Return a JSON-safe copy of normalized devices for persistent storage."""
+    return [
+        {field: device.get(field) for field in _LIBRARY_FIELDS}
+        for device in devices
+    ]
+
+
+def deserialize_library(raw: Any) -> list[dict]:
+    """Restore normalized devices from stored options data.
+
+    Anything malformed (not a list, entries without id/local key,
+    duplicates) is dropped instead of raising, so a corrupted or outdated
+    stored library degrades to "no stored devices" rather than breaking
+    the options flow.
+    """
+    if not isinstance(raw, list):
+        return []
+    devices: list[dict] = []
+    seen_ids: set[str] = set()
+    for entry in raw:
+        normalized = _normalize_entry(entry)
+        if normalized is None or normalized[FIELD_ID] in seen_ids:
+            continue
+        seen_ids.add(normalized[FIELD_ID])
+        devices.append(normalized)
+    return devices
+
+
+def available_devices(
+    devices: list[dict], configured_ids: set[str] | frozenset[str]
+) -> list[dict]:
+    """Return stored devices that are not configured in LocalTuya yet."""
+    return [device for device in devices if device[FIELD_ID] not in configured_ids]
+
+
+def device_option_label(
+    device: dict, inferred: dict[str, str | None], by_id: dict[str, dict]
+) -> str:
+    """Build the dropdown label for one stored device."""
+    label = device[FIELD_NAME]
+    if device[FIELD_SUB]:
+        gateway_id = inferred.get(device[FIELD_ID])
+        if gateway_id and gateway_id in by_id:
+            label += f" (sub-device via {by_id[gateway_id][FIELD_NAME]})"
+        else:
+            label += " (sub-device, gateway unknown)"
+    else:
+        label += " (Wi-Fi)"
+    return label
+
+
+def gateway_candidates(devices: list[dict]) -> list[dict]:
+    """Return stored devices that can act as a gateway (non-sub devices)."""
+    return [device for device in devices if not device[FIELD_SUB]]
+
+
+def resolve_host_ip(
+    host_device_id: str | None,
+    remembered_ips: dict[str, str] | None,
+    configured_devices: dict[str, dict] | None,
+) -> str:
+    """Find a previously known IP for a gateway / standalone device.
+
+    ``host_device_id`` is the device whose IP is needed: the parent
+    gateway for a sub-device, or the device itself for Wi-Fi devices.
+    Looks at IPs remembered from earlier add-from-library runs first,
+    then at already configured devices (the gateway itself, or any
+    configured sub-device pointing at that gateway).
+    """
+    if not host_device_id:
+        return ""
+    remembered = (remembered_ips or {}).get(host_device_id)
+    if remembered:
+        return remembered
+    configured = configured_devices or {}
+    own = configured.get(host_device_id) or {}
+    if own.get("host"):
+        return own["host"]
+    for config in configured.values():
+        if config.get("gateway_id") == host_device_id and config.get("host"):
+            return config["host"]
+    return ""
+
+
+def remember_host_ip(
+    remembered_ips: dict[str, str] | None, host_device_id: str | None, ip: str
+) -> dict[str, str]:
+    """Return a copy of remembered IPs with one entry added/updated."""
+    updated = dict(remembered_ips or {})
+    cleaned = (ip or "").strip()
+    if host_device_id and cleaned:
+        updated[host_device_id] = cleaned
+    return updated

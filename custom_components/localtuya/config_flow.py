@@ -49,16 +49,25 @@ from .core import pytuya
 from .core.cloud_api import TUYA_ENDPOINTS, TuyaCloudApi
 from .core.devices_json import (
     DevicesJsonError,
+    available_devices,
     build_import_payload,
+    deserialize_library,
+    device_option_label,
+    gateway_candidates,
     infer_gateways,
-    merge_cloud_data,
     parse_devices_json,
+    remember_host_ip,
+    resolve_host_ip,
+    serialize_library,
 )
 from .core.helpers import templates, get_gateway_by_deviceid, gen_localtuya_entities
 from .const import (
     ATTR_UPDATED_AT,
     CONF_ADD_DEVICE,
+    CONF_ADD_DEVICE_FROM_DEVICES_JSON,
     CONF_CONFIGURE_CLOUD,
+    CONF_DEVICES_JSON_GATEWAY_IPS,
+    CONF_DEVICES_JSON_LIBRARY,
     CONF_DPS_STRINGS,
     CONF_EDIT_DEVICE,
     CONF_ENABLE_ADD_ENTITIES,
@@ -105,18 +114,21 @@ DEVICE_CLOUD_DATA = "device_cloud_data"
 # Using list method so we can translate options.
 CONFIGURE_MENU = [
     CONF_ADD_DEVICE,
+    CONF_ADD_DEVICE_FROM_DEVICES_JSON,
     CONF_IMPORT_DEVICES_JSON,
     CONF_EDIT_DEVICE,
     CONF_CONFIGURE_CLOUD,
 ]
 
-# Field names for the devices.json import steps.
+# Field names for the devices.json library steps.
 IMPORT_JSON_CONTENT = "devices_json"
-IMPORT_SELECTED_DEVICES = "import_selected_devices"
-IMPORT_HOST_IP = "import_host_ip"
-IMPORT_GATEWAY = "import_gateway"
-IMPORT_MANUAL_IP = "__manual_ip__"
-IMPORT_PROTOCOL_VERSIONS = ["3.3", "3.4", "3.5"]
+IMPORT_CLEAR_LIBRARY = "clear_devices_json_library"
+LIBRARY_SELECTED_DEVICE = "library_selected_device"
+LIBRARY_GATEWAY = "library_gateway"
+LIBRARY_MANUAL_IP = "__manual_ip__"
+LIBRARY_FRIENDLY_NAME = "library_friendly_name"
+LIBRARY_HOST_IP = "library_host_ip"
+LIBRARY_PROTOCOL_VERSIONS = ["3.3", "3.4", "3.5"]
 
 
 def col_to_select(
@@ -290,15 +302,12 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
         self.entities = []
         self.use_template = False
         self.template_device = None
-        # State for the devices.json import steps.
-        self.import_devices: list[dict] = []
-        self.import_skipped = 0
-        self.import_selected: list[str] = []
-        self.import_protocol_version = "3.4"
-        self.import_gateway_assignments: dict[str, str | None] = {}
-        self.import_host_ips: dict[str, str] = {}
-        self.import_gateway_ips: dict[str, str] = {}
-        self.import_ip_queue: list[dict] = []
+        # State for the devices.json library steps.
+        self.library_device: dict | None = None
+        self.library_gateway_id: str | None = None
+        # Gateway/standalone device id whose IP should be remembered in
+        # options once the device has been added successfully.
+        self.library_remember_host_for: str | None = None
 
     @property
     def localtuya_data(self) -> HassLocalTuyaData:
@@ -443,11 +452,71 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
             configured.update(entry.data.get(CONF_DEVICES, {}).keys())
         return configured
 
+    # ------------------------------------------------------------------
+    # devices.json library: import once, then add devices one at a time.
+    # The parsed list lives in the config entry options
+    # (CONF_DEVICES_JSON_LIBRARY); gateway IPs entered while adding are
+    # remembered alongside it (CONF_DEVICES_JSON_GATEWAY_IPS).
+    # ------------------------------------------------------------------
+
+    def _stored_library(self) -> list[dict]:
+        """Return the devices.json library stored in entry options."""
+        return deserialize_library(
+            self.config_entry.options.get(CONF_DEVICES_JSON_LIBRARY)
+        )
+
+    def _stored_gateway_ips(self) -> dict[str, str]:
+        """Return gateway IPs remembered from earlier library adds."""
+        stored = self.config_entry.options.get(CONF_DEVICES_JSON_GATEWAY_IPS)
+        if not isinstance(stored, dict):
+            return {}
+        return {
+            str(device_id): str(ip)
+            for device_id, ip in stored.items()
+            if ip
+        }
+
+    def _preserved_options(self, **updates) -> dict:
+        """Entry options to hand back when this options flow finishes.
+
+        Home Assistant stores whatever an options flow returns as the new
+        entry options, so every finishing path must carry the stored
+        devices.json library along or it would be wiped.
+        """
+        options = dict(self.config_entry.options)
+        options.update(updates)
+        return options
+
+    def _finish_with_options(self, options: dict):
+        """Persist options and finish the flow.
+
+        async_update_entry writes the options immediately; returning the
+        same options from async_create_entry keeps the options flow
+        result consistent with what was just stored.
+        """
+        self.hass.config_entries.async_update_entry(
+            self.config_entry, options=options
+        )
+        return self.async_create_entry(title="", data=options)
+
     async def async_step_import_devices_json(self, user_input=None):
-        """Import devices from a pasted TinyTuya devices.json."""
+        """Store a pasted TinyTuya devices.json as the device library."""
         errors = {}
         placeholders = {}
+        stored = self._stored_library()
         if user_input is not None:
+            if user_input.get(IMPORT_CLEAR_LIBRARY):
+                options = self._preserved_options()
+                options.pop(CONF_DEVICES_JSON_LIBRARY, None)
+                options.pop(CONF_DEVICES_JSON_GATEWAY_IPS, None)
+                return await self.async_step_confirm(
+                    msg=(
+                        "Clear the stored devices.json library and the "
+                        "remembered gateway IP addresses? Devices already "
+                        "added to LocalTuya are not affected."
+                    ),
+                    confirm_callback=lambda: self._finish_with_options(options),
+                )
             try:
                 devices, skipped = parse_devices_json(
                     user_input.get(IMPORT_JSON_CONTENT, "")
@@ -456,263 +525,163 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
                 errors["base"] = "invalid_devices_json"
                 placeholders = {"msg": str(err)}
             else:
-                self.import_devices = devices
-                self.import_skipped = skipped
-                return await self.async_step_import_select_devices()
+                options = self._preserved_options(
+                    **{CONF_DEVICES_JSON_LIBRARY: serialize_library(devices)}
+                )
+                msg = (
+                    f"Stored ``{len(devices)}`` device(s) from "
+                    "devices.json.\n\nUse **Add device from devices.json** "
+                    "to add them one at a time."
+                )
+                if skipped:
+                    msg += (
+                        f"\n\n{skipped} entr(ies) without a usable "
+                        "id/local key were skipped."
+                    )
+                if stored:
+                    msg += (
+                        f"\n\nThis replaces the previously stored list "
+                        f"of {len(stored)} device(s)."
+                    )
+                return await self.async_step_confirm(
+                    msg=msg,
+                    confirm_callback=lambda: self._finish_with_options(options),
+                )
+
+        if stored:
+            placeholders.setdefault(
+                "message",
+                f"{len(stored)} device(s) are currently stored. Pasting "
+                "a new devices.json replaces the stored list.",
+            )
+        else:
+            placeholders.setdefault(
+                "message",
+                "No devices.json has been stored yet. Paste one to "
+                "remember its devices for later.",
+            )
 
         return self.async_show_form(
             step_id="import_devices_json",
             data_schema=vol.Schema(
                 {
-                    vol.Required(IMPORT_JSON_CONTENT): TextSelector(
+                    vol.Optional(IMPORT_JSON_CONTENT, default=""): TextSelector(
                         TextSelectorConfig(multiline=True)
-                    )
+                    ),
+                    vol.Optional(IMPORT_CLEAR_LIBRARY, default=False): bool,
                 }
             ),
             errors=errors,
             description_placeholders=placeholders,
         )
 
-    async def async_step_import_select_devices(self, user_input=None):
-        """Select which imported devices to configure."""
-        configured = self._configured_device_ids()
-        inferred = infer_gateways(self.import_devices)
-        by_id = {device["id"]: device for device in self.import_devices}
-        available = [
-            device for device in self.import_devices if device["id"] not in configured
-        ]
-
-        if user_input is not None:
-            selected = [
-                device_id
-                for device_id in user_input.get(IMPORT_SELECTED_DEVICES, [])
-                if device_id in by_id and device_id not in configured
-            ]
-            if not selected:
-                return self.async_show_form(
-                    step_id="import_select_devices",
-                    data_schema=self._import_select_schema(available, inferred, by_id),
-                    errors={"base": "no_devices_selected"},
-                    description_placeholders=self._import_select_placeholders(
-                        available, configured
-                    ),
-                )
-            self.import_selected = selected
-            self.import_protocol_version = user_input.get(
-                CONF_PROTOCOL_VERSION, "3.4"
+    async def async_step_add_device_from_devices_json(self, user_input=None):
+        """Pick one device from the stored devices.json library."""
+        library = self._stored_library()
+        if not library:
+            return await self.async_step_confirm(
+                msg=(
+                    "No devices.json library is stored yet. Use "
+                    "**Import devices.json** first to paste and remember "
+                    "the device list, then come back here to add devices "
+                    "one at a time."
+                ),
+                confirm_callback=lambda: self.async_create_entry(
+                    title="", data=self._preserved_options()
+                ),
             )
-            self._build_import_ip_queue(inferred)
-            return await self.async_step_import_assign_ip()
 
+        configured = self._configured_device_ids()
+        available = available_devices(library, configured)
         if not available:
             return await self.async_step_confirm(
                 msg=(
-                    "All devices in the pasted devices.json are already "
-                    "configured in LocalTuya. Nothing to import."
+                    "All devices in the stored devices.json library are "
+                    "already configured in LocalTuya. Nothing to add."
                 ),
-                confirm_callback=lambda: self.async_create_entry(title="", data={}),
+                confirm_callback=lambda: self.async_create_entry(
+                    title="", data=self._preserved_options()
+                ),
             )
 
-        return self.async_show_form(
-            step_id="import_select_devices",
-            data_schema=self._import_select_schema(available, inferred, by_id),
-            description_placeholders=self._import_select_placeholders(
-                available, configured
-            ),
-        )
-
-    def _import_select_placeholders(self, available, configured):
-        already = len(self.import_devices) - len(available)
-        notes = []
-        if already:
-            notes.append(f"{already} already configured device(s) are hidden.")
-        if getattr(self, "import_skipped", 0):
-            notes.append(
-                f"{self.import_skipped} entr(ies) without a usable id/local "
-                "key were skipped."
+        if user_input is not None:
+            device_id = user_input.get(LIBRARY_SELECTED_DEVICE)
+            device = next(
+                (item for item in available if item["id"] == device_id), None
             )
-        return {"message": " ".join(notes)}
-
-    def _import_select_schema(self, available, inferred, by_id):
-        options = []
-        for device in available:
-            label = device["name"]
-            if device["sub"]:
-                gateway_id = inferred.get(device["id"])
-                if gateway_id and gateway_id in by_id:
-                    label += f" (sub-device via {by_id[gateway_id]['name']})"
-                else:
-                    label += " (sub-device, gateway unknown)"
-            elif device["category"]:
-                label += f" ({device['category']})"
-            options.append(SelectOptionDict(value=device["id"], label=label))
-
-        return vol.Schema(
-            {
-                vol.Required(
-                    IMPORT_SELECTED_DEVICES,
-                    default=[device["id"] for device in available],
-                ): SelectSelector(
-                    SelectSelectorConfig(
-                        options=options,
-                        mode=SelectSelectorMode.DROPDOWN,
-                        multiple=True,
+            if device is not None:
+                self.library_device = device
+                self.editing_device = False
+                self.selected_device = device["id"]
+                self.nodeID = device.get("node_id")
+                if device["sub"]:
+                    self.library_gateway_id = infer_gateways(library).get(
+                        device["id"]
                     )
-                ),
-                vol.Required(CONF_PROTOCOL_VERSION, default="3.4"): col_to_select(
-                    IMPORT_PROTOCOL_VERSIONS
-                ),
-            }
-        )
+                    if self.library_gateway_id is None:
+                        return await self.async_step_library_pick_gateway()
+                else:
+                    self.library_gateway_id = None
+                return await self.async_step_library_device()
 
-    def _build_import_ip_queue(self, inferred):
-        """Queue one IP question per gateway / standalone device."""
-        by_id = {device["id"]: device for device in self.import_devices}
-        selected = set(self.import_selected)
-        self.import_gateway_assignments = {}
-        self.import_host_ips = {}
-        self.import_gateway_ips = {}
-        queue: list[dict] = []
-
-        gateway_groups: dict[str, list[str]] = {}
-        unknown_subs: list[str] = []
-        for device_id in self.import_selected:
-            device = by_id[device_id]
-            if not device["sub"]:
-                continue
-            gateway_id = inferred.get(device_id)
-            self.import_gateway_assignments[device_id] = gateway_id
-            if gateway_id:
-                gateway_groups.setdefault(gateway_id, []).append(device_id)
-            else:
-                unknown_subs.append(device_id)
-
-        for gateway_id, sub_ids in gateway_groups.items():
-            device_ids = list(sub_ids)
-            if gateway_id in selected:
-                device_ids.append(gateway_id)
-            queue.append(
-                {
-                    "kind": "gateway_ip",
-                    "gateway_id": gateway_id,
-                    "device_ids": device_ids,
-                }
+        inferred = infer_gateways(library)
+        by_id = {device["id"]: device for device in library}
+        options = [
+            SelectOptionDict(
+                value=device["id"],
+                label=device_option_label(device, inferred, by_id),
             )
-
-        for device_id in self.import_selected:
-            device = by_id[device_id]
-            if not device["sub"] and device_id not in gateway_groups:
-                queue.append({"kind": "device_ip", "device_ids": [device_id]})
-
-        for device_id in unknown_subs:
-            queue.append({"kind": "pick_gateway", "device_ids": [device_id]})
-
-        self.import_ip_queue = queue
-
-    async def async_step_import_assign_ip(self, user_input=None):
-        """Ask for the IP address of one gateway / standalone device."""
-        if user_input is not None and self.import_ip_queue:
-            item = self.import_ip_queue.pop(0)
-            host_ip = (user_input.get(IMPORT_HOST_IP) or "").strip()
-            for device_id in item["device_ids"]:
-                self.import_host_ips[device_id] = host_ip
-            if item["kind"] == "gateway_ip":
-                self.import_gateway_ips[item["gateway_id"]] = host_ip
-
-        if not self.import_ip_queue:
-            return await self._async_import_finish()
-
-        item = self.import_ip_queue[0]
-        if item["kind"] == "pick_gateway":
-            return await self.async_step_import_pick_gateway()
-
-        by_id = {device["id"]: device for device in self.import_devices}
-        if item["kind"] == "gateway_ip":
-            gateway_name = by_id[item["gateway_id"]]["name"]
-            sub_names = ", ".join(
-                by_id[device_id]["name"]
-                for device_id in item["device_ids"]
-                if device_id != item["gateway_id"]
-            )
+            for device in available
+        ]
+        already = len(library) - len(available)
+        message = ""
+        if already:
             message = (
-                f"Enter the IP address of the gateway **{gateway_name}**. "
-                f"It will be used to reach its sub-device(s): {sub_names}."
+                f"{already} already configured device(s) are hidden."
             )
-        else:
-            device = by_id[item["device_ids"][0]]
-            if device["sub"]:
-                message = (
-                    f"Enter the IP address of the gateway that "
-                    f"**{device['name']}** is paired with."
-                )
-            else:
-                message = f"Enter the IP address of **{device['name']}**."
-
-        remaining = len(self.import_ip_queue)
-        if remaining > 1:
-            message += f"\n\n({remaining} address(es) left to enter.)"
 
         return self.async_show_form(
-            step_id="import_assign_ip",
-            data_schema=vol.Schema({vol.Required(IMPORT_HOST_IP): cv.string}),
+            step_id="add_device_from_devices_json",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(LIBRARY_SELECTED_DEVICE): SelectSelector(
+                        SelectSelectorConfig(
+                            options=options, mode=SelectSelectorMode.DROPDOWN
+                        )
+                    )
+                }
+            ),
             description_placeholders={"message": message},
         )
 
-    async def async_step_import_pick_gateway(self, user_input=None):
+    async def async_step_library_pick_gateway(self, user_input=None):
         """Pick the gateway for a sub-device that could not be inferred."""
-        if not self.import_ip_queue:
-            return await self._async_import_finish()
-
-        item = self.import_ip_queue[0]
-        device_id = item["device_ids"][0]
-        by_id = {device["id"]: device for device in self.import_devices}
-        device = by_id[device_id]
+        device = self.library_device
+        library = self._stored_library()
 
         if user_input is not None:
-            self.import_ip_queue.pop(0)
-            choice = user_input.get(IMPORT_GATEWAY)
-            if choice and choice != IMPORT_MANUAL_IP and choice in by_id:
-                self.import_gateway_assignments[device_id] = choice
-                if choice in self.import_gateway_ips:
-                    self.import_host_ips[device_id] = self.import_gateway_ips[choice]
-                else:
-                    device_ids = [device_id]
-                    if choice in self.import_selected and choice not in (
-                        self.import_host_ips
-                    ):
-                        device_ids.append(choice)
-                    self.import_ip_queue.insert(
-                        0,
-                        {
-                            "kind": "gateway_ip",
-                            "gateway_id": choice,
-                            "device_ids": device_ids,
-                        },
-                    )
-            else:
-                self.import_gateway_assignments[device_id] = None
-                self.import_ip_queue.insert(
-                    0, {"kind": "device_ip", "device_ids": [device_id]}
-                )
-            return await self.async_step_import_assign_ip()
+            choice = user_input.get(LIBRARY_GATEWAY)
+            self.library_gateway_id = (
+                choice if choice and choice != LIBRARY_MANUAL_IP else None
+            )
+            return await self.async_step_library_device()
 
         options = [
             SelectOptionDict(value=candidate["id"], label=candidate["name"])
-            for candidate in self.import_devices
-            if not candidate["sub"]
+            for candidate in gateway_candidates(library)
         ]
         options.append(
             SelectOptionDict(
-                value=IMPORT_MANUAL_IP,
+                value=LIBRARY_MANUAL_IP,
                 label="Not in the list — enter the gateway IP manually",
             )
         )
 
         return self.async_show_form(
-            step_id="import_pick_gateway",
+            step_id="library_pick_gateway",
             data_schema=vol.Schema(
                 {
-                    vol.Required(IMPORT_GATEWAY): SelectSelector(
+                    vol.Required(LIBRARY_GATEWAY): SelectSelector(
                         SelectSelectorConfig(
                             options=options, mode=SelectSelectorMode.DROPDOWN
                         )
@@ -721,80 +690,113 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
             ),
             description_placeholders={
                 "message": (
-                    f"Could not tell which gateway **{device['name']}** is "
-                    "paired with. Select its gateway, or enter the gateway "
-                    "IP address manually."
+                    f"Could not tell which gateway **{device['name']}** "
+                    "is paired with. Select its gateway, or enter the "
+                    "gateway IP address manually on the next step."
                 )
             },
         )
 
-    async def _async_import_finish(self):
-        """Create the selected devices and show the result."""
-        discovered, imported_cloud = build_import_payload(
-            self.import_devices,
-            self.import_selected,
-            self.import_host_ips,
-            self.import_gateway_assignments,
-            self.import_protocol_version,
+    async def async_step_library_device(self, user_input=None):
+        """Ask for name, gateway/device IP and protocol for one device."""
+        device = self.library_device
+        library = self._stored_library()
+        by_id = {item["id"]: item for item in library}
+        host_device_id = self.library_gateway_id or device["id"]
+
+        if user_input is not None:
+            name = (user_input.get(LIBRARY_FRIENDLY_NAME) or "").strip()
+            host_ip = (user_input.get(LIBRARY_HOST_IP) or "").strip()
+            protocol_version = user_input.get(CONF_PROTOCOL_VERSION, "3.4")
+            return await self._async_library_configure(
+                name or device["name"], host_ip, protocol_version
+            )
+
+        configured_devices = {}
+        for entry in self.hass.config_entries.async_entries(DOMAIN):
+            for dev_id, config in entry.data.get(CONF_DEVICES, {}).items():
+                configured_devices[dev_id] = {
+                    "host": config.get(CONF_HOST),
+                    "gateway_id": config.get(CONF_GATEWAY_ID),
+                }
+        remembered_ip = resolve_host_ip(
+            host_device_id, self._stored_gateway_ips(), configured_devices
         )
 
-        # Fill gaps in the runtime cloud device list so connection
-        # validation and entity auto-configuration can use the imported
-        # data for devices the Cloud API account does not know.
+        if device["sub"]:
+            gateway = by_id.get(self.library_gateway_id or "")
+            if gateway:
+                message = (
+                    f"Enter the IP address of the gateway "
+                    f"**{gateway['name']}** to reach "
+                    f"**{device['name']}**."
+                )
+            else:
+                message = (
+                    f"Enter the IP address of the gateway that "
+                    f"**{device['name']}** is paired with."
+                )
+        else:
+            message = f"Enter the IP address of **{device['name']}**."
+        if remembered_ip:
+            message += (
+                "\n\nThe address below was remembered from an earlier "
+                "setup; change it if the gateway has moved."
+            )
+
+        return self.async_show_form(
+            step_id="library_device",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        LIBRARY_FRIENDLY_NAME, default=device["name"]
+                    ): cv.string,
+                    vol.Required(
+                        LIBRARY_HOST_IP, default=remembered_ip
+                    ): cv.string,
+                    vol.Required(
+                        CONF_PROTOCOL_VERSION, default="3.4"
+                    ): col_to_select(LIBRARY_PROTOCOL_VERSIONS),
+                }
+            ),
+            description_placeholders={"message": message},
+        )
+
+    async def _async_library_configure(self, name, host_ip, protocol_version):
+        """Hand the selected library device to the regular add flow."""
+        device = self.library_device
+        library = self._stored_library()
+        discovered, imported_cloud = build_import_payload(
+            library,
+            [device["id"]],
+            {device["id"]: host_ip},
+            {device["id"]: self.library_gateway_id},
+            protocol_version,
+        )
+        self.discovered_devices = discovered
+        self.library_remember_host_for = (
+            self.library_gateway_id or device["id"]
+        )
+
+        # Fill gaps in the runtime cloud device list so the regular
+        # configure step can prefill local key / node id and entity
+        # auto-configuration can use category/DPS data. Existing Cloud
+        # API data wins, except the name the user just confirmed.
         cloud_list = self.cloud_data.device_list
         for device_id, data in imported_cloud.items():
             existing = cloud_list.setdefault(device_id, {})
             for key, value in data.items():
                 if not existing.get(key) and value:
                     existing[key] = value
+            existing[CONF_NAME] = name
 
         if not self.config_entry.data.get(CONF_NO_CLOUD, True):
             await asyncio.gather(
-                *(
-                    self.cloud_data.async_get_device_functions(device_id)
-                    for device_id in self.import_selected
-                ),
+                self.cloud_data.async_get_device_functions(device["id"]),
                 return_exceptions=True,
             )
 
-        merged_cloud = merge_cloud_data(imported_cloud, cloud_list)
-        devices, fails = await setup_localtuya_devices(
-            self.hass,
-            self.localtuya_data,
-            discovered,
-            merged_cloud,
-            log_fails=True,
-        )
-
-        devices_succeeded = "".join(
-            f"\n{device[CONF_FRIENDLY_NAME]}" for device in devices.values()
-        )
-        devices_failed = "".join(
-            f"\n{fail['name']}: {fail['reason']}" for fail in fails.values()
-        )
-
-        if not devices:
-            msg = (
-                "No devices could be imported. Check the IP addresses, "
-                "protocol version and that the devices are reachable from "
-                "Home Assistant."
-            )
-            if devices_failed:
-                msg += f"\n\nFailed devices: ``{len(fails)}``\n```{devices_failed}\n```"
-            return await self.async_step_confirm(
-                msg=msg,
-                confirm_callback=lambda: self.async_create_entry(title="", data={}),
-            )
-
-        msg = f"Succeeded devices: ``{len(devices)}``\n```{devices_succeeded}\n```"
-        if fails:
-            msg += f"\n\nFailed devices: ``{len(fails)}``\n```{devices_failed}\n```"
-        msg += "\n\nClick on submit to add the devices"
-
-        return await self.async_step_confirm(
-            msg=msg,
-            confirm_callback=lambda: self._update_entry(devices, CONF_DEVICES),
-        )
+        return await self.async_step_configure_device()
 
     async def async_step_edit_device(self, user_input=None):
         """Handle editing a device."""
@@ -872,7 +874,9 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
                             dev_config,
                             self.device_data[CONF_FRIENDLY_NAME],
                         )
-                        return self.async_create_entry(title="", data={})
+                        return self.async_create_entry(
+                            title="", data=self._preserved_options()
+                        )
 
                     # We will restore device details if it's already existed!
                     for res_conf in [CONF_GATEWAY_ID, CONF_MODEL, CONF_PRODUCT_KEY]:
@@ -988,6 +992,20 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
 
             if defaults[CONF_DEVICE_ID] in [cloud_devs, self.selected_device]:
                 dev_id = defaults[CONF_DEVICE_ID]
+
+            if user_input is not None and self.library_device is not None:
+                # Connection validation failed and the form is shown
+                # again: keep the host/protocol the user just corrected
+                # instead of reverting to the library prefill below.
+                discovered = self.discovered_devices.get(dev_id)
+                if discovered is not None:
+                    discovered[CONF_TUYA_IP] = user_input.get(CONF_HOST)
+                    discovered[CONF_TUYA_VERSION] = user_input.get(
+                        CONF_PROTOCOL_VERSION
+                    )
+                    discovered[CONF_NODE_ID] = user_input.get(CONF_NODE_ID)
+                if dev_id in cloud_devs and user_input.get(CONF_FRIENDLY_NAME):
+                    cloud_devs[dev_id][CONF_NAME] = user_input[CONF_FRIENDLY_NAME]
 
             if dev_id is not None and dev_id in self.discovered_devices:
                 # Insert default values from discovery and cloud if present
@@ -1246,10 +1264,25 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
             _data.update(new_data)
         _data[ATTR_UPDATED_AT] = str(int(time.time() * 1000))
 
+        # Preserve the stored devices.json library in options; an
+        # options flow result replaces entry options wholesale.
+        options = self._preserved_options()
+        if self.library_remember_host_for and self.device_data:
+            # Device was added from the library: remember the gateway
+            # (or standalone device) IP that actually worked.
+            options[CONF_DEVICES_JSON_GATEWAY_IPS] = remember_host_ip(
+                self._stored_gateway_ips(),
+                self.library_remember_host_for,
+                self.device_data.get(CONF_HOST, ""),
+            )
+
         self.hass.config_entries.async_update_entry(
-            self.config_entry, data=_data, title=new_title or self.config_entry.title
+            self.config_entry,
+            data=_data,
+            options=options,
+            title=new_title or self.config_entry.title,
         )
-        return self.async_create_entry(title=new_title, data={})
+        return self.async_create_entry(title=new_title, data=options)
 
     def available_dps_strings(self):
         """Return list of DPs use by the device's entities."""

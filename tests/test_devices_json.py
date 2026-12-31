@@ -27,6 +27,13 @@ parse_devices_json = devices_json.parse_devices_json
 infer_gateways = devices_json.infer_gateways
 build_import_payload = devices_json.build_import_payload
 merge_cloud_data = devices_json.merge_cloud_data
+serialize_library = devices_json.serialize_library
+deserialize_library = devices_json.deserialize_library
+available_devices = devices_json.available_devices
+device_option_label = devices_json.device_option_label
+gateway_candidates = devices_json.gateway_candidates
+resolve_host_ip = devices_json.resolve_host_ip
+remember_host_ip = devices_json.remember_host_ip
 
 GATEWAY = {
     "name": "1F Gateway",
@@ -162,6 +169,7 @@ def test_build_import_payload():
         "gwId": SUB_SWITCH["id"],
         "version": "3.4",
         "productKey": "prod-switch",
+        "node_id": "a4c1380000000001",
         "gateway_id": GATEWAY["id"],
     }
     assert "gateway_id" not in discovered[WIFI_PLUG["id"]]
@@ -190,3 +198,101 @@ def test_merge_cloud_data_prefers_existing_cloud():
     assert merged["dev1"]["local_key"] == "importedkey00001"
     assert merged["dev1"]["node_id"] == "node1"
     assert merged["dev2"] == imported["dev2"]
+
+
+def _library():
+    devices, _ = parse_devices_json(
+        _dump([GATEWAY, SUB_SWITCH, ORPHAN_SUB, WIFI_PLUG])
+    )
+    return devices
+
+
+def test_library_serialize_deserialize_roundtrip():
+    devices = _library()
+    stored = serialize_library(devices)
+    # Stored form must survive a JSON round trip (config entry options).
+    restored = deserialize_library(json.loads(json.dumps(stored)))
+
+    assert restored == devices
+
+
+def test_deserialize_library_tolerates_garbage():
+    assert deserialize_library(None) == []
+    assert deserialize_library("not a list") == []
+    assert deserialize_library([{"id": "x"}, "junk", None]) == []
+    # Duplicates collapse to the first entry.
+    entry = serialize_library(_library())[0]
+    assert deserialize_library([entry, dict(entry)]) == deserialize_library(
+        [entry]
+    )
+
+
+def test_available_devices_hides_configured():
+    devices = _library()
+    available = available_devices(devices, {GATEWAY["id"], SUB_SWITCH["id"]})
+
+    assert [device["id"] for device in available] == [
+        ORPHAN_SUB["id"],
+        WIFI_PLUG["id"],
+    ]
+
+
+def test_device_option_labels():
+    devices = _library()
+    inferred = infer_gateways(devices)
+    by_id = {device["id"]: device for device in devices}
+    labels = {
+        device["id"]: device_option_label(device, inferred, by_id)
+        for device in devices
+    }
+
+    assert labels[SUB_SWITCH["id"]] == (
+        "Living room scene switch (sub-device via 1F Gateway)"
+    )
+    assert labels[ORPHAN_SUB["id"]] == (
+        "Bedroom scene switch (sub-device, gateway unknown)"
+    )
+    assert labels[WIFI_PLUG["id"]] == "WiFi plug (Wi-Fi)"
+    assert labels[GATEWAY["id"]] == "1F Gateway (Wi-Fi)"
+
+
+def test_gateway_candidates_are_non_sub_devices():
+    candidates = gateway_candidates(_library())
+
+    assert [device["id"] for device in candidates] == [
+        GATEWAY["id"],
+        WIFI_PLUG["id"],
+    ]
+
+
+def test_resolve_host_ip_prefers_remembered_then_configured():
+    remembered = {GATEWAY["id"]: "192.0.2.10"}
+    configured = {
+        GATEWAY["id"]: {"host": "192.0.2.11", "gateway_id": None},
+        SUB_SWITCH["id"]: {"host": "192.0.2.12", "gateway_id": "bfothergw"},
+        ORPHAN_SUB["id"]: {"host": "192.0.2.13", "gateway_id": "bfothergw"},
+    }
+
+    # Remembered IP wins over the configured gateway's host.
+    assert resolve_host_ip(GATEWAY["id"], remembered, configured) == "192.0.2.10"
+    # Falls back to the configured gateway itself.
+    assert resolve_host_ip(GATEWAY["id"], {}, configured) == "192.0.2.11"
+    # Falls back to a configured sub-device pointing at that gateway.
+    assert resolve_host_ip("bfothergw", {}, configured) == "192.0.2.12"
+    # Unknown host device: no suggestion.
+    assert resolve_host_ip("bfunknown", remembered, configured) == ""
+    assert resolve_host_ip(None, remembered, configured) == ""
+
+
+def test_remember_host_ip_updates_copy():
+    original = {GATEWAY["id"]: "192.0.2.10"}
+    updated = remember_host_ip(original, GATEWAY["id"], " 192.0.2.99 ")
+
+    assert updated == {GATEWAY["id"]: "192.0.2.99"}
+    assert original == {GATEWAY["id"]: "192.0.2.10"}
+    # Empty values never overwrite a remembered IP.
+    assert remember_host_ip(original, GATEWAY["id"], "  ") == original
+    assert remember_host_ip(original, None, "192.0.2.1") == original
+    assert remember_host_ip(None, WIFI_PLUG["id"], "192.0.2.20") == {
+        WIFI_PLUG["id"]: "192.0.2.20"
+    }
