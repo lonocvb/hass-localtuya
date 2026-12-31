@@ -444,6 +444,63 @@ def deserialize_snapshot(raw: Any) -> list[dict]:
     return entries
 
 
+def devices_library_to_json_text(devices: list[dict]) -> str:
+    """Rebuild devices.json text from the stored library for prefill.
+
+    Every stored field (id/key/name/node_id/category/product_name/
+    product_id/model/sub) is written back, so re-parsing the prefilled
+    text yields exactly the same library (round-trip lossless). The
+    result contains local keys: only show it in the update form, never
+    log it. Empty library -> empty string (blank text box).
+    """
+    if not devices:
+        return ""
+    entries = []
+    for device in devices:
+        entry = {
+            "name": device.get(FIELD_NAME),
+            "id": device.get(FIELD_ID),
+            "key": device.get(FIELD_LOCAL_KEY),
+            "category": device.get(FIELD_CATEGORY),
+            "product_name": device.get(FIELD_PRODUCT_NAME),
+            "product_id": device.get(FIELD_PRODUCT_ID),
+            "model": device.get(FIELD_MODEL),
+            "sub": bool(device.get(FIELD_SUB)),
+            "node_id": device.get(FIELD_NODE_ID),
+        }
+        entries.append({k: v for k, v in entry.items() if v is not None})
+    return json.dumps(entries, ensure_ascii=False, indent=2)
+
+
+def snapshot_to_json_text(
+    entries: list[dict], timestamp: float | None = None
+) -> str:
+    """Rebuild snapshot.json text from stored snapshot entries.
+
+    Only the stored fields (id/ip/name/version/product_key) are
+    written back as id/ip/name/ver/productKey; the local key, DPS
+    payload and MAC address from the original scan were dropped at
+    parse time and cannot be restored. Re-parsing the prefilled text
+    yields exactly the same stored entries. Empty -> empty string.
+    """
+    if not entries:
+        return ""
+    rebuilt = []
+    for entry in entries:
+        item = {
+            "id": entry.get(FIELD_ID),
+            "ip": entry.get(FIELD_IP),
+            "name": entry.get(FIELD_NAME),
+            "productKey": entry.get(FIELD_PRODUCT_KEY),
+            "ver": entry.get(FIELD_VERSION),
+        }
+        rebuilt.append({k: v for k, v in item.items() if v is not None})
+    payload = {"timestamp": timestamp, "devices": rebuilt}
+    if timestamp is None:
+        payload.pop("timestamp")
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
 def snapshot_by_id(entries: list[dict]) -> dict[str, dict]:
     """Index snapshot entries by device id."""
     return {entry[FIELD_ID]: entry for entry in entries}
@@ -478,7 +535,9 @@ def resolve_device_host(
     Returns ``{host_ip, gateway_id, protocol_version, product_key}``
     or None when the device has no IP of its own and neither a gateway
     nor a manual IP was given. A device with a snapshot IP ignores the
-    gateway selection. Protocol: an explicit non-default choice wins;
+    gateway selection, and a selected gateway is never overridden by
+    a manual IP (the manual IP is only for when no gateway was
+    selected). Protocol: an explicit non-default choice wins;
     left at the 3.4 default, the snapshot version of the device (or of
     the selected gateway) is used when known.
     """
@@ -491,14 +550,14 @@ def resolve_device_host(
         host_ip = own[FIELD_IP]
         resolved_gateway_id = None
         snapshot_version = own.get(FIELD_VERSION)
-    elif manual:
-        host_ip = manual
-        resolved_gateway_id = gateway[FIELD_ID] if gateway else None
-        snapshot_version = gateway.get(FIELD_VERSION) if gateway else None
     elif gateway:
         host_ip = gateway[FIELD_IP]
         resolved_gateway_id = gateway[FIELD_ID]
         snapshot_version = gateway.get(FIELD_VERSION)
+    elif manual:
+        host_ip = manual
+        resolved_gateway_id = None
+        snapshot_version = None
     else:
         return None
 

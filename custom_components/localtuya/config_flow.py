@@ -54,6 +54,7 @@ from .core.devices_json import (
     build_import_payload,
     deserialize_library,
     deserialize_snapshot,
+    devices_library_to_json_text,
     device_option_label,
     gateway_option_label,
     parse_devices_json,
@@ -62,6 +63,7 @@ from .core.devices_json import (
     serialize_library,
     serialize_snapshot,
     snapshot_by_id,
+    snapshot_to_json_text,
 )
 from .core.helpers import templates, get_gateway_by_deviceid, gen_localtuya_entities
 from .const import (
@@ -77,6 +79,7 @@ from .const import (
     CONF_ENABLE_DEBUG,
     CONF_GATEWAY_ID,
     CONF_IMPORT_DEVICES_JSON,
+    CONF_IMPORT_DEVICES_UPDATE,
     CONF_LOCAL_KEY,
     CONF_MANUAL_DPS,
     CONF_MODEL,
@@ -118,21 +121,23 @@ DEVICE_CLOUD_DATA = "device_cloud_data"
 CONFIGURE_MENU = [
     CONF_ADD_DEVICE,
     CONF_IMPORT_DEVICES_JSON,
+    CONF_IMPORT_DEVICES_UPDATE,
     CONF_EDIT_DEVICE,
     CONF_CONFIGURE_CLOUD,
 ]
 
-# Field names for the Import devices from devices.json steps.
-IMPORT_SELECTED_DEVICE = "import_selected_device"
-IMPORT_GATEWAY = "import_gateway"
-IMPORT_MANUAL_GATEWAY_IP = "import_manual_gateway_ip"
-IMPORT_UPDATE_LISTS = "import_update_lists"
+# Field names for the Import devices from devices.json steps. Kept
+# short so the labels stay clean even before translations load.
+IMPORT_SELECTED_DEVICE = "device"
+IMPORT_GATEWAY = "gateway"
+IMPORT_GATEWAY_IP = "gateway_ip"
 UPDATE_SNAPSHOT_CONTENT = "snapshot_json"
 UPDATE_DEVICES_CONTENT = "devices_json"
 IMPORT_CLEAR_LIBRARY = "clear_devices_json_library"
 # Sentinel dropdown values for empty/optional selections.
 IMPORT_NO_DEVICE = "__no_device__"
 IMPORT_NO_GATEWAY = "__no_gateway__"
+IMPORT_MANUAL_GATEWAY = "__manual_gateway__"
 LIBRARY_PROTOCOL_VERSIONS = ["3.3", "3.4", "3.5"]
 
 
@@ -310,6 +315,8 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
         # State for the Import devices from devices.json steps.
         self.library_device: dict | None = None
         self.library_gateway_id: str | None = None
+        # Protocol choice carried into the manual gateway IP step.
+        self.library_protocol_version: str = "3.4"
         # Lists updated during this flow run. async_update_entry also
         # persists them, but the in-flow copies make the main page
         # reflect an update immediately regardless of reload timing.
@@ -527,9 +534,10 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
 
         Single main page: device dropdown (from the stored
         devices.json), gateway dropdown (from the stored
-        snapshot.json, only needed for devices without their own IP),
-        optional manual gateway IP, protocol, and an update checkbox
-        leading to the page where both lists can be refreshed.
+        snapshot.json, only needed for devices without their own IP,
+        with an "enter manually" option that jumps to a small IP
+        step) and protocol. Refreshing the stored lists is a
+        separate Configuration menu entry (Update gateway / devices).
         """
         errors = {}
         library = self._stored_library()
@@ -538,9 +546,6 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
         available = available_devices(library, self._configured_device_ids())
 
         if user_input is not None:
-            if user_input.get(IMPORT_UPDATE_LISTS):
-                return await self.async_step_import_devices_update()
-
             device_id = user_input.get(IMPORT_SELECTED_DEVICE)
             device = next(
                 (item for item in available if item["id"] == device_id), None
@@ -549,14 +554,29 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
                 errors["base"] = "import_no_device_selected"
             else:
                 gateway_choice = user_input.get(IMPORT_GATEWAY)
+                protocol_choice = user_input.get(
+                    CONF_PROTOCOL_VERSION, "3.4"
+                )
+                own = snap_by_id.get(device["id"])
+                if (
+                    gateway_choice == IMPORT_MANUAL_GATEWAY
+                    and not (own and own.get("ip"))
+                ):
+                    # Sub-device + manual entry: ask for the IP on the
+                    # next page instead of a field on this one.
+                    self.library_device = device
+                    self.library_gateway_id = None
+                    self.library_protocol_version = protocol_choice
+                    return await self.async_step_import_gateway_ip()
                 target = resolve_device_host(
                     device,
                     snapshot,
                     gateway_choice
-                    if gateway_choice != IMPORT_NO_GATEWAY
+                    if gateway_choice
+                    not in (IMPORT_NO_GATEWAY, IMPORT_MANUAL_GATEWAY)
                     else None,
-                    user_input.get(IMPORT_MANUAL_GATEWAY_IP),
-                    user_input.get(CONF_PROTOCOL_VERSION, "3.4"),
+                    None,
+                    protocol_choice,
                 )
                 if target is None:
                     errors["base"] = "import_gateway_required"
@@ -589,7 +609,7 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
                 SelectOptionDict(
                     value=IMPORT_NO_DEVICE,
                     label=(
-                        "No devices stored yet — check Update below"
+                        "No devices stored yet — use Update gateway / devices"
                         if not library
                         else "All stored devices are already configured"
                     ),
@@ -610,17 +630,14 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
         ] + [
             SelectOptionDict(value=entry["id"], label=gateway_option_label(entry))
             for entry in snapshot
+        ] + [
+            SelectOptionDict(
+                value=IMPORT_MANUAL_GATEWAY,
+                label="Enter gateway IP manually…",
+            )
         ]
 
         submitted = user_input or {}
-        remembered = self._stored_gateway_ips()
-        manual_default = submitted.get(IMPORT_MANUAL_GATEWAY_IP)
-        if manual_default is None:
-            # Prefill only when unambiguous: a single remembered IP.
-            manual_default = (
-                next(iter(remembered.values())) if len(remembered) == 1 else ""
-            )
-
         placeholders = {
             "device_count": str(len(library)),
             "snapshot_count": str(len(snapshot)),
@@ -650,18 +667,68 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),
-                    vol.Optional(
-                        IMPORT_MANUAL_GATEWAY_IP, default=manual_default
-                    ): cv.string,
                     vol.Required(
                         CONF_PROTOCOL_VERSION,
                         default=submitted.get(CONF_PROTOCOL_VERSION, "3.4"),
                     ): col_to_select(LIBRARY_PROTOCOL_VERSIONS),
-                    vol.Optional(IMPORT_UPDATE_LISTS, default=False): bool,
                 }
             ),
             errors=errors,
             description_placeholders=placeholders,
+        )
+
+    async def async_step_import_gateway_ip(self, user_input=None):
+        """Manual gateway IP for a sub-device without a snapshot entry."""
+        errors = {}
+        device = self.library_device
+        if device is None:
+            return await self.async_step_import_devices_json()
+
+        if user_input is not None:
+            manual_ip = (user_input.get(IMPORT_GATEWAY_IP) or "").strip()
+            if not manual_ip:
+                errors["base"] = "import_gateway_ip_required"
+            else:
+                target = resolve_device_host(
+                    device,
+                    self._stored_snapshot(),
+                    None,
+                    manual_ip,
+                    self.library_protocol_version,
+                )
+                self.library_gateway_id = target["gateway_id"]
+                self.editing_device = False
+                self.selected_device = device["id"]
+                self.nodeID = device.get("node_id")
+                return await self._async_library_configure(
+                    device["name"],
+                    target["host_ip"],
+                    target["protocol_version"],
+                    target["product_key"],
+                )
+
+        submitted = user_input or {}
+        remembered = self._stored_gateway_ips()
+        ip_default = submitted.get(IMPORT_GATEWAY_IP)
+        if ip_default is None:
+            # Prefill the IP remembered for this device, or the only
+            # remembered IP when there is just one.
+            ip_default = remembered.get(device["id"]) or (
+                next(iter(remembered.values()))
+                if len(remembered) == 1
+                else ""
+            )
+        return self.async_show_form(
+            step_id="import_gateway_ip",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        IMPORT_GATEWAY_IP, default=ip_default
+                    ): cv.string,
+                }
+            ),
+            errors=errors,
+            description_placeholders={"device_name": device["name"]},
         )
 
     async def async_step_import_devices_update(self, user_input=None):
@@ -714,16 +781,32 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
             "snapshot_count", str(len(self._stored_snapshot()))
         )
         placeholders.setdefault("msg", "")
+        # Prefill both boxes with the currently stored lists so the
+        # user can review/edit instead of pasting from scratch. On a
+        # failed submit, keep what the user just entered. Re-parsing
+        # the prefilled text is lossless, so editing only one box and
+        # submitting both keeps the other list unchanged.
+        submitted = user_input or {}
+        snapshot_default = submitted.get(UPDATE_SNAPSHOT_CONTENT)
+        if snapshot_default is None:
+            snapshot_default = snapshot_to_json_text(
+                self._stored_snapshot(), timestamp=time.time()
+            )
+        devices_default = submitted.get(UPDATE_DEVICES_CONTENT)
+        if devices_default is None:
+            devices_default = devices_library_to_json_text(
+                self._stored_library()
+            )
         return self.async_show_form(
             step_id="import_devices_update",
             data_schema=vol.Schema(
                 {
-                    vol.Optional(UPDATE_SNAPSHOT_CONTENT, default=""): TextSelector(
-                        TextSelectorConfig(multiline=True)
-                    ),
-                    vol.Optional(UPDATE_DEVICES_CONTENT, default=""): TextSelector(
-                        TextSelectorConfig(multiline=True)
-                    ),
+                    vol.Optional(
+                        UPDATE_SNAPSHOT_CONTENT, default=snapshot_default
+                    ): TextSelector(TextSelectorConfig(multiline=True)),
+                    vol.Optional(
+                        UPDATE_DEVICES_CONTENT, default=devices_default
+                    ): TextSelector(TextSelectorConfig(multiline=True)),
                     vol.Optional(IMPORT_CLEAR_LIBRARY, default=False): bool,
                 }
             ),

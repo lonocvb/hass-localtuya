@@ -41,6 +41,8 @@ snapshot_by_id = devices_json.snapshot_by_id
 gateway_option_label = devices_json.gateway_option_label
 resolve_device_host = devices_json.resolve_device_host
 apply_library_update = devices_json.apply_library_update
+devices_library_to_json_text = devices_json.devices_library_to_json_text
+snapshot_to_json_text = devices_json.snapshot_to_json_text
 
 GATEWAY = {
     "name": "1F Gateway",
@@ -456,11 +458,11 @@ def test_resolve_device_host_sub_device_needs_gateway():
     assert target["host_ip"] == "192.0.2.77"
     assert target["gateway_id"] is None
 
-    # Manual IP overrides the selected gateway's IP but keeps its id.
+    # A selected gateway is never overridden by a manual IP.
     target = resolve_device_host(
         sub, _snapshot(), GATEWAY["id"], "192.0.2.78", "3.5"
     )
-    assert target["host_ip"] == "192.0.2.78"
+    assert target["host_ip"] == "192.0.2.10"
     assert target["gateway_id"] == GATEWAY["id"]
     assert target["protocol_version"] == "3.5"
 
@@ -518,3 +520,131 @@ def test_translation_key_parity():
     for path in files:
         keys = key_paths(json.loads(path.read_text(encoding="utf-8")))
         assert keys == en_keys, f"{path.name} key set differs from en.json"
+
+
+def test_prefill_text_roundtrip_is_lossless():
+    devices = _library()
+    snapshot = _snapshot()
+
+    devices_text = devices_library_to_json_text(devices)
+    snapshot_text = snapshot_to_json_text(snapshot, timestamp=1234567890.0)
+
+    # Re-parsing the prefilled text (what happens when the user edits
+    # only one box and submits both) yields identical lists.
+    reparsed_devices, skipped = parse_devices_json(devices_text)
+    assert skipped == 0
+    assert reparsed_devices == devices
+    reparsed_snapshot, skipped = parse_snapshot_json(snapshot_text)
+    assert skipped == 0
+    assert reparsed_snapshot == snapshot
+
+    # apply_library_update with both prefilled boxes is a no-op.
+    new_devices, new_snapshot = apply_library_update(
+        devices, snapshot, devices_text, snapshot_text
+    )
+    assert new_devices == devices
+    assert new_snapshot == snapshot
+
+
+def test_prefill_text_content_and_empty():
+    assert devices_library_to_json_text([]) == ""
+    assert snapshot_to_json_text([]) == ""
+
+    devices_text = devices_library_to_json_text(_library())
+    entries = json.loads(devices_text)
+    sub = next(e for e in entries if e["id"] == SUB_SWITCH["id"])
+    assert sub["key"] == SUB_SWITCH["key"]
+    assert sub["node_id"] == SUB_SWITCH["node_id"]
+    assert sub["category"] == "wxkg"
+    assert sub["sub"] is True
+
+    snapshot_text = snapshot_to_json_text(_snapshot(), timestamp=1.0)
+    payload = json.loads(snapshot_text)
+    assert payload["timestamp"] == 1.0
+    gateway = payload["devices"][0]
+    assert gateway == {
+        "id": GATEWAY["id"],
+        "ip": "192.0.2.10",
+        "name": "1F Gateway",
+        "productKey": "prod-gateway",
+        "ver": "3.4",
+    }
+    # Dropped-at-parse fields cannot come back in the prefill.
+    assert "gatewaykey000001" not in snapshot_text
+    assert "dps" not in snapshot_text
+    assert "mac" not in snapshot_text
+
+
+def test_import_flow_field_labels_translated():
+    """Schema field keys must have labels in en, zh-Hant and strings.json.
+
+    Regression: the import pages showed raw field keys
+    (import_device / snapshot_json / ...) instead of labels.
+    """
+    component = (
+        pathlib.Path(__file__).parent.parent
+        / "custom_components"
+        / "localtuya"
+    )
+    expected_data = {
+        "import_devices_json": {
+            "device",
+            "gateway",
+            "protocol_version",
+        },
+        "import_gateway_ip": {
+            "gateway_ip",
+        },
+        "import_devices_update": {
+            "snapshot_json",
+            "devices_json",
+            "clear_devices_json_library",
+        },
+    }
+    expected_labels = {
+        "en": {
+            "device": "Device",
+            "gateway": "Gateway (optional — only if device has no IP)",
+            "protocol_version": "Protocol version",
+            "gateway_ip": "Gateway IP",
+        },
+        "zh-Hant": {
+            "device": "裝置",
+            "gateway": "Gateway（選填，裝置沒有 IP 時才選）",
+            "protocol_version": "Protocol 版本",
+            "gateway_ip": "Gateway IP 位址",
+        },
+        "strings": {
+            "device": "Device",
+            "gateway": "Gateway (optional — only if device has no IP)",
+            "protocol_version": "Protocol version",
+            "gateway_ip": "Gateway IP",
+        },
+    }
+    sources = {
+        "en": component / "translations" / "en.json",
+        "zh-Hant": component / "translations" / "zh-Hant.json",
+        "strings": component / "strings.json",
+    }
+    for name, path in sources.items():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        steps = data["options"]["step"]
+        menu = steps["init"]["menu_options"]
+        assert menu["import_devices_json"], name
+        assert menu["import_devices_update"], name
+        for step_id, fields in expected_data.items():
+            labels = steps[step_id]["data"]
+            assert set(labels) == fields, (name, step_id, set(labels))
+            assert all(labels[field] for field in fields), (name, step_id)
+            # Labels must be human text, not the raw field key.
+            assert all(
+                labels[field] != field.replace("_", " ")
+                for field in fields
+            ), (name, step_id)
+        for field, label in expected_labels[name].items():
+            step_id = (
+                "import_gateway_ip"
+                if field == "gateway_ip"
+                else "import_devices_json"
+            )
+            assert steps[step_id]["data"][field] == label, (name, field)

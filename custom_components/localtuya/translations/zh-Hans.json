@@ -48,8 +48,9 @@
             "empty_dps": "成功连接到设备，但未找到数据点位。请重新设置。如果问题持续存在，欢迎在GitHub创建新issue一起讨论（请记得调试日志）。",
             "invalid_devices_json": "Could not import devices. {msg}",
             "invalid_snapshot_json": "Could not import snapshot. {msg}",
-            "import_no_device_selected": "Select a device first. If the list is empty, check Update your gateway / devices and paste your devices.json there.",
-            "import_gateway_required": "This device has no IP of its own. Select its gateway, or enter the gateway IP manually.",
+            "import_no_device_selected": "Select a device first. If the list is empty, open Update gateway / devices from the Configuration menu and paste your devices.json there.",
+            "import_gateway_required": "This device has no IP of its own. Select its gateway, or choose Enter gateway IP manually….",
+            "import_gateway_ip_required": "Enter the gateway IP address.",
             "import_nothing_to_update": "Paste snapshot.json and/or devices.json content, or check the clear option."
         },
         "step": {
@@ -63,6 +64,7 @@
                 "menu_options": {
                     "add_device": "添加新设备",
                     "import_devices_json": "Import devices from devices.json",
+                    "import_devices_update": "Update gateway / devices",
                     "edit_device": "重新配置已添加设备",
                     "configure_cloud": "管理云服务API账户"
                 }
@@ -77,18 +79,23 @@
             },
             "import_devices_json": {
                 "title": "Import devices from devices.json",
-                "description": "Stored: {device_count} device(s) from devices.json, {snapshot_count} snapshot entr(ies); {hidden_count} already configured device(s) are hidden.\n\nPick a device to add. Devices showing an IP are reached directly and need no gateway. Devices marked (no IP — select gateway) are sub-devices: select the gateway they are paired with, or enter its IP manually.\n\nProtocol: leave it at 3.4 to use the version from snapshot.json when known; pick 3.3 or 3.5 to force a version.\n\nFirst time here, or lists outdated? Check Update your gateway / devices below and submit to paste your snapshot.json (gateway list) and devices.json.",
+                "description": "Stored: {device_count} device(s) from devices.json, {snapshot_count} snapshot entr(ies); {hidden_count} already configured device(s) are hidden.\n\nPick a device to add. Devices showing an IP are reached directly and need no gateway. Devices marked (no IP — select gateway) are sub-devices: select the gateway they are paired with, or choose Enter gateway IP manually… to type its IP on the next page.\n\nProtocol: leave it at 3.4 to use the version from snapshot.json when known; pick 3.3 or 3.5 to force a version.\n\nFirst time here, or lists outdated? Go back to the Configuration menu and open Update gateway / devices to paste your snapshot.json (gateway list) and devices.json.",
                 "data": {
-                    "import_selected_device": "Device",
-                    "import_gateway": "Gateway (optional — only if device has no IP)",
-                    "import_manual_gateway_ip": "Manual gateway IP (optional)",
-                    "protocol_version": "Protocol Version",
-                    "import_update_lists": "Update your gateway / devices"
+                    "device": "Device",
+                    "gateway": "Gateway (optional — only if device has no IP)",
+                    "protocol_version": "Protocol version"
+                }
+            },
+            "import_gateway_ip": {
+                "title": "Gateway IP",
+                "description": "{device_name} has no IP of its own. Enter the IP address of the gateway it is paired with.",
+                "data": {
+                    "gateway_ip": "Gateway IP"
                 }
             },
             "import_devices_update": {
                 "title": "Update your gateway / devices",
-                "description": "Currently stored: {device_count} device(s) from devices.json, {snapshot_count} snapshot entr(ies).\n\nPaste TinyTuya's snapshot.json (LAN scan: gateways and Wi-Fi devices with their IPs) and/or devices.json (all devices including Zigbee sub-devices). Fill in only what you want to update; the other list is kept. Submitting returns to the device selection with the updated lists.\n\nThe pasted content contains local keys, so only paste it here and do not share it elsewhere. {msg}",
+                "description": "Currently stored: {device_count} device(s) from devices.json, {snapshot_count} snapshot entr(ies). The boxes below are prefilled with the stored lists; edit what you need, or paste fresh TinyTuya content over them. Fill in only what you want to update; the other list is kept. Submitting returns to the device selection with the updated lists.\n\nNote: the prefilled snapshot.json only has the stored fields (id/ip/name/ver/productKey) — the local key, DPS data and MAC address from the original scan were not stored and are not shown.\n\nWarning: the devices.json content contains local keys. Do not screenshot or share it elsewhere. {msg}",
                 "data": {
                     "snapshot_json": "snapshot.json content (gateway list)",
                     "devices_json": "devices.json content (device list)",

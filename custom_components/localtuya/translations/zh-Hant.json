@@ -48,8 +48,9 @@
             "empty_dps": "Connection to device succeeded but no datapoints could be found. Please try set-up again. If problem persists, create a new issue (including debug logs).",
             "invalid_devices_json": "無法匯入 devices.json。{msg}",
             "invalid_snapshot_json": "無法匯入 snapshot.json。{msg}",
-            "import_no_device_selected": "請先選擇裝置。列表是空的話，勾選下方 Update your gateway / devices，貼上 devices.json。",
-            "import_gateway_required": "這台裝置本身沒有 IP，請選擇它所屬的 gateway，或手動填 gateway IP。",
+            "import_no_device_selected": "請先選擇裝置。列表是空的話，回到 Configuration 選單點 Update gateway / devices，貼上 devices.json。",
+            "import_gateway_required": "這台裝置本身沒有 IP，請選擇它所屬的 gateway，或選 Enter gateway IP manually… 手動填寫。",
+            "import_gateway_ip_required": "請填 gateway 的 IP 位址。",
             "import_nothing_to_update": "請貼上 snapshot.json 和／或 devices.json 內容，或勾選清除。"
         },
         "step": {
@@ -63,6 +64,7 @@
                 "menu_options": {
                     "add_device": "Add new device",
                     "import_devices_json": "Import devices from devices.json",
+                    "import_devices_update": "Update gateway / devices（更新 gateway / 裝置列表）",
                     "edit_device": "Reconfigure existing device",
                     "configure_cloud": "Manage Cloud API account"
                 }
@@ -77,18 +79,23 @@
             },
             "import_devices_json": {
                 "title": "Import devices from devices.json",
-                "description": "已存：devices.json 裝置 {device_count} 台、snapshot 條目 {snapshot_count} 筆；已設定而隱藏 {hidden_count} 台。\n\n選擇要加入的裝置。名稱後有 IP 的裝置可直接連線，不用選 gateway。標示 (no IP — select gateway) 的是子裝置：請選它所屬的 gateway，或手動填 gateway IP。\n\nProtocol：維持 3.4 時會優先用 snapshot.json 裡的版本；選 3.3 或 3.5 則強制使用該版本。\n\n第一次使用或列表過期？勾選下方 Update your gateway / devices 送出，貼上 snapshot.json（gateway 列表）與 devices.json。",
+                "description": "已存：devices.json 裝置 {device_count} 台、snapshot 條目 {snapshot_count} 筆；已設定而隱藏 {hidden_count} 台。\n\n選擇要加入的裝置。名稱後有 IP 的裝置可直接連線，不用選 gateway。標示 (no IP — select gateway) 的是子裝置：請選它所屬的 gateway，或選 Enter gateway IP manually… 到下一頁手動填 IP。\n\nProtocol：維持 3.4 時會優先用 snapshot.json 裡的版本；選 3.3 或 3.5 則強制使用該版本。\n\n第一次使用或列表過期？回到 Configuration 選單，點 Update gateway / devices 貼上 snapshot.json（gateway 列表）與 devices.json。",
                 "data": {
-                    "import_selected_device": "Device（裝置）",
-                    "import_gateway": "Gateway（optional — only if device has no IP）",
-                    "import_manual_gateway_ip": "Manual gateway IP（選填）",
-                    "protocol_version": "Protocol Version",
-                    "import_update_lists": "Update your gateway / devices（更新 gateway / 裝置列表）"
+                    "device": "裝置",
+                    "gateway": "Gateway（選填，裝置沒有 IP 時才選）",
+                    "protocol_version": "Protocol 版本"
+                }
+            },
+            "import_gateway_ip": {
+                "title": "Gateway IP",
+                "description": "{device_name} 本身沒有 IP，請填它所屬 gateway 的 IP 位址。",
+                "data": {
+                    "gateway_ip": "Gateway IP 位址"
                 }
             },
             "import_devices_update": {
                 "title": "Update your gateway / devices",
-                "description": "目前已存：devices.json 裝置 {device_count} 台、snapshot 條目 {snapshot_count} 筆。\n\n貼上 TinyTuya 的 snapshot.json（區網掃描：gateway 與 Wi-Fi 裝置及其 IP）和／或 devices.json（全部裝置，含 Zigbee 子裝置）。只填要更新的那個，另一個列表保留。送出後回到裝置選擇頁，列表即更新。\n\n貼上的內容含 local key，只貼在這裡、不要外傳。{msg}",
+                "description": "目前已存：devices.json 裝置 {device_count} 台、snapshot 條目 {snapshot_count} 筆。下方文字框已預填目前存的清單，可以直接修改，或貼上新的 TinyTuya 內容覆蓋。只填想更新的那個即可，另一個清單會保留。送出後回到裝置選擇頁，列表即更新。\n\n注意：預填的 snapshot.json 只有已存欄位（id/ip/name/ver/productKey），原始掃描的 local key、DPS 資料與 MAC 位址沒有存下來，不會顯示。\n\n警告：devices.json 內容含 local key，不要截圖或外傳。{msg}",
                 "data": {
                     "snapshot_json": "snapshot.json 內容（gateway 列表）",
                     "devices_json": "devices.json 內容（裝置列表）",
@@ -127,7 +134,7 @@
                     "device_id": "Device ID",
                     "local_key": "Local Key",
                     "node_id": "(Optional) Sub-devices Node Id",
-                    "protocol_version": "Protocol Version",
+                    "protocol_version": "Protocol version",
                     "enable_debug": "Enable debug (must be manually enabled in `configuration.yaml` too)",
                     "scan_interval": "(Optional) Scan interval in seconds, if not scanning automatically",
                     "entities": "Configured entities (uncheck to delete)",
